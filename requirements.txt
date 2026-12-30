@@ -1,0 +1,9 @@
+Flask>=3.0.0
+boto3>=1.34.0
+python-dotenv>=1.0.0
+Werkzeug>=3.0.0
+pypdf>=5.0.0
+psycopg2-binary>=2.9.9
+waitress>=3.0.0
+bcrypt>=4.1.0
+psutil>=5.9.0

@@ -1,0 +1,1520 @@
+{% extends "base.html" %}
+{% block title %}Admin Console – CloudVault AWS{% endblock %}
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block body %}
+<div class="cv-app-shell">
+  <aside class="cv-sidebar" id="cvAdminSidebar">
+    <div class="d-flex align-items-center justify-content-between mb-4 px-1">
+      <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+        <span class="brand-mark"><i class="bi bi-shield-lock-fill fs-5"></i></span>
+        <div>
+          <div class="fw-bold fs-5 lh-1" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></div>
+          <div class="mono text-warning" style="font-size: 0.65rem;">ADMIN CONSOLE</div>
+        </div>
+      </a>
+      <button class="btn btn-sm d-lg-none text-muted-cv" onclick="document.getElementById('cvAdminSidebar').classList.remove('open')">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <nav class="d-grid gap-1 flex-grow-1" id="adminSidebarNav">
+      <button class="cv-nav-item active" data-section="overview" onclick="switchAdminTab('overview')">
+        <i class="bi bi-speedometer2"></i><span>System Overview</span>
+      </button>
+      <button class="cv-nav-item" data-section="users" onclick="switchAdminTab('users')">
+        <i class="bi bi-people-fill"></i><span>User Management</span>
+      </button>
+      <button class="cv-nav-item" data-section="files" onclick="switchAdminTab('files')">
+        <i class="bi bi-bucket-fill"></i><span>S3 Object Explorer</span>
+      </button>
+      <button class="cv-nav-item" data-section="shares" onclick="switchAdminTab('shares')">
+        <i class="bi bi-share-fill"></i><span>Shared Files</span>
+      </button>
+      <button class="cv-nav-item" data-section="payments" onclick="switchAdminTab('payments')">
+        <i class="bi bi-wallet2 text-info"></i><span>Payments &amp; Revenue</span>
+      </button>
+      <button class="cv-nav-item" data-section="s3monitor" onclick="switchAdminTab('s3monitor')">
+        <i class="bi bi-hdd-rack-fill"></i><span>AWS Services &amp; Charts</span>
+      </button>
+      <button class="cv-nav-item" data-section="monitoring" onclick="switchAdminTab('monitoring')">
+        <i class="bi bi-activity text-info"></i><span>Security, Health &amp; Backups</span>
+      </button>
+      <button class="cv-nav-item" data-section="supabase" onclick="switchAdminTab('supabase')">
+        <i class="bi bi-database-fill-gear text-success"></i><span>Supabase Database</span>
+      </button>
+      <button class="cv-nav-item" data-section="logs" onclick="switchAdminTab('logs')">
+        <i class="bi bi-shield-exclamation"></i><span>Logins &amp; Audit Logs</span>
+      </button>
+      <a href="{{ url_for('dashboard_page') }}" class="cv-nav-item mt-3">
+        <i class="bi bi-folder2-open"></i><span>My Cloud Drive</span>
+      </a>
+      <a href="{{ url_for('logout') }}" class="cv-nav-item text-danger mt-1">
+        <i class="bi bi-box-arrow-right"></i><span>Logout</span>
+      </a>
+    </nav>
+
+    <div class="glass-card p-3 mt-3">
+      <div class="small fw-semibold mb-1"><i class="bi bi-hdd-rack text-info me-1"></i>AWS Infrastructure</div>
+      <div class="mono small text-muted-cv text-truncate">{{ bucket_name }}</div>
+      <div class="small text-muted-cv">{{ storage_mode|upper }} • <span id="admSidebarDbMode">{{ db_mode|upper }}</span></div>
+    </div>
+  </aside>
+
+  <div class="cv-main-content">
+    <header class="cv-topbar d-flex align-items-center justify-content-between gap-3 flex-wrap">
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="document.getElementById('cvAdminSidebar').classList.toggle('open')">
+          <i class="bi bi-list fs-5"></i>
+        </button>
+        <span class="cv-badge cv-badge-amber"><i class="bi bi-shield-check"></i> Administrator Mode</span>
+        <span class="text-muted-cv small d-none d-md-inline">Signed in as <strong>{{ current_user.email }}</strong></span>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <a href="/api/admin/reports/storage.csv" class="btn btn-cv-glass btn-sm text-nowrap" title="Download CSV Report of all users & storage usage">
+          <i class="bi bi-file-earmark-spreadsheet text-success me-1"></i>Storage CSV
+        </a>
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="openAnnouncementModal()">
+          <i class="bi bi-megaphone-fill text-info me-1"></i>Announcement
+        </button>
+        <button type="button" class="btn btn-cv-primary btn-sm" onclick="openCreateUserModal()">
+          <i class="bi bi-person-plus-fill me-1"></i>Add User
+        </button>
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="loadAdminOverview()">
+          <i class="bi bi-arrow-clockwise me-1"></i>Refresh
+        </button>
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()">
+          <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+        </button>
+      </div>
+    </header>
+
+    <main class="p-3 p-md-4 flex-grow-1">
+      <!-- Application Storage Quota Banner (256 GB Configurable) -->
+      <div class="glass-card p-3 p-md-4 mb-4">
+        <div class="row g-3 align-items-center">
+          <div class="col-6 col-lg-2">
+            <div class="small text-muted-cv">Total Storage</div>
+            <div class="fs-4 fw-bold gradient-text" id="admTotalQuota">{{ app_quota_fmt }}</div>
+          </div>
+          <div class="col-6 col-lg-2">
+            <div class="small text-muted-cv">Used Storage</div>
+            <div class="fs-4 fw-bold" id="admUsedStorage">—</div>
+          </div>
+          <div class="col-6 col-lg-2">
+            <div class="small text-muted-cv">Available Storage</div>
+            <div class="fs-4 fw-bold text-info" id="admAvailStorage">—</div>
+          </div>
+          <div class="col-6 col-lg-3">
+            <div class="small text-muted-cv">Storage Usage Percentage</div>
+            <div class="d-flex align-items-center gap-2">
+              <strong class="fs-5" id="admAppQuotaPct">0%</strong>
+              <div class="progress flex-grow-1" style="height: 8px; background: rgba(148,163,184,0.18);">
+                <div class="progress-bar" id="admAppQuotaBar" style="width: 0%; background: var(--grad-primary);"></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-lg-3">
+            <form id="admAppQuotaForm" class="d-flex gap-2">
+              <input type="number" id="admAppQuotaInput" class="form-control form-control-sm cv-input" min="1" max="10240" value="256" placeholder="GB" />
+              <button type="submit" class="btn btn-cv-primary btn-sm text-nowrap">Set Total GB</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="row g-3 mb-4">
+        <div class="col-sm-6 col-xl-3">
+          <div class="glass-card p-3 h-100">
+            <div class="small text-muted-cv fw-semibold mb-1">Total Registered Users</div>
+            <div class="fs-2 fw-bold" id="admKpiUsers">—</div>
+            <div class="small text-muted-cv" id="admKpiUsersSub">Loading...</div>
+          </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+          <div class="glass-card p-3 h-100">
+            <div class="small text-muted-cv fw-semibold mb-1">Total Uploaded Files</div>
+            <div class="fs-2 fw-bold" id="admKpiFiles">—</div>
+            <div class="small text-muted-cv" id="admKpiFilesSub">Active / Trashed</div>
+          </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+          <div class="glass-card p-3 h-100">
+            <div class="small text-muted-cv fw-semibold mb-1">Total Storage &amp; Downloads</div>
+            <div class="fs-2 fw-bold gradient-text" id="admKpiStorage">—</div>
+            <div class="small text-muted-cv" id="admKpiDownloads">0 downloads</div>
+          </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+          <div class="glass-card p-3 h-100">
+            <div class="small text-muted-cv fw-semibold mb-1">Blocked / Security Alerts</div>
+            <div class="fs-2 fw-bold text-danger" id="admKpiBlocked">—</div>
+            <div class="small text-muted-cv">Unauthorized attempts stopped</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- AWS S3 BUCKET MONITOR, ENCRYPTION & EXTRA STORAGE BILLING -->
+      <section id="adm-sec-s3monitor" class="mb-4">
+        <div class="glass-card p-4 mb-4">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h5 class="fw-bold mb-0"><i class="bi bi-hdd-rack-fill text-info me-2"></i>AWS S3 Bucket Monitor, Encryption &amp; Billing</h5>
+            <span class="cv-badge cv-badge-green" id="admS3StatusBadge">Healthy</span>
+          </div>
+          <div class="row g-3 mb-4" id="admS3MonitorGrid"></div>
+
+          <div class="row g-3 pt-3 border-top" style="border-color: var(--border-glass) !important;">
+            <div class="col-lg-5">
+              <form id="admSseForm" class="d-flex flex-wrap align-items-end gap-2">
+                <div class="flex-grow-1">
+                  <label class="form-label small fw-semibold mb-1">Default S3 Server-Side Encryption</label>
+                  <select id="admSseSelect" class="form-select form-select-sm cv-input">
+                    <option value="AES256">SSE-S3 (Amazon S3 Managed AES-256)</option>
+                    <option value="aws:kms">SSE-KMS (AWS Key Management Service)</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-cv-glass btn-sm text-nowrap">Save Encryption</button>
+              </form>
+            </div>
+            <div class="col-lg-7">
+              <form id="admPricingForm" class="d-flex flex-wrap align-items-end gap-2">
+                <div>
+                  <label class="form-label small fw-semibold mb-1">Extra Storage Price / GB</label>
+                  <input type="number" step="0.01" min="0" id="admPricePerGbInput" class="form-control form-control-sm cv-input" value="0.05" style="width:120px;" required />
+                </div>
+                <div>
+                  <label class="form-label small fw-semibold mb-1">Currency</label>
+                  <select id="admCurrencySelect" class="form-select form-select-sm cv-input" style="width:95px;">
+                    <option value="USD">USD</option>
+                    <option value="INR">INR</option>
+                    <option value="EUR">EUR</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-cv-primary btn-sm text-nowrap">Update Storage Price</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Real SMS & Email OTP Gateway Config -->
+          <div class="pt-3 mt-3 border-top" style="border-color: var(--border-glass) !important;">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <div>
+                <h6 class="fw-bold mb-0"><i class="bi bi-phone-vibrate-fill text-info me-1"></i>Live SMS &amp; Email OTP Gateway (No Sandbox Mode)</h6>
+                <div class="small text-muted-cv">Configure Amazon SNS, Twilio, or Fast2SMS so OTPs arrive directly on mobile phones instead of <code>instance/otp_sandbox.log</code>.</div>
+              </div>
+              <span class="cv-badge cv-badge-amber" id="admNotifyModeBadge">LOCAL_SANDBOX</span>
+            </div>
+            <form id="admNotifyForm" class="row g-2 align-items-end">
+              <div class="col-md-2">
+                <label class="form-label small fw-semibold mb-1">SMS Mode</label>
+                <select id="admNotifyModeSel" class="form-select form-select-sm cv-input">
+                  <option value="local_sandbox">Sandbox Log</option>
+                  <option value="twilio">Twilio SMS</option>
+                  <option value="fast2sms">Fast2SMS (India)</option>
+                  <option value="aws">Amazon SNS + SES</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label small fw-semibold mb-1">Fast2SMS Key / Twilio SID / AWS Key</label>
+                <input type="password" id="admSmsKey1" class="form-control form-control-sm cv-input mono" placeholder="API Key / SID / AWS_ACCESS_KEY_ID" />
+              </div>
+              <div class="col-md-3">
+                <label class="form-label small fw-semibold mb-1">Twilio Token / AWS Secret</label>
+                <input type="password" id="admSmsKey2" class="form-control form-control-sm cv-input mono" placeholder="Auth Token / AWS_SECRET_ACCESS_KEY" />
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small fw-semibold mb-1">From Number / SES Email</label>
+                <input type="text" id="admSmsFrom" class="form-control form-control-sm cv-input mono" placeholder="+1... or email" />
+              </div>
+              <div class="col-md-2">
+                <button type="submit" class="btn btn-cv-primary btn-sm w-100 text-nowrap">Save Live SMS</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="row g-4">
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h6 class="fw-bold mb-3">Daily Upload Statistics (Last 14 Days)</h6>
+              <div style="height: 220px;"><canvas id="admUploadsChart"></canvas></div>
+            </div>
+          </div>
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h6 class="fw-bold mb-3">Monthly Storage Growth</h6>
+              <div style="height: 220px;"><canvas id="admGrowthChart"></canvas></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SYSTEM HEALTH, SECURITY MONITORING (CLOUDWATCH/CLOUDTRAIL) & AUTOMATED DB BACKUPS -->
+      <section id="adm-sec-monitoring" class="glass-card p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h5 class="fw-bold mb-0"><i class="bi bi-activity text-info me-2"></i>Server Health, Security Monitoring &amp; Automated DB Backups</h5>
+            <div class="small text-muted-cv">Live CPU/RAM/Disk telemetry, DB health, CloudWatch/CloudTrail status, cost alerts &amp; SHA-256 verified backups (Retention: <span id="admRetentionDays">30</span> days)</div>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-cv-primary btn-sm text-nowrap" onclick="runManualDbBackup()">
+              <i class="bi bi-database-up me-1"></i>Run Backup Now
+            </button>
+            <a href="/api/admin/reports/storage.csv" class="btn btn-cv-glass btn-sm text-nowrap">
+              <i class="bi bi-download me-1"></i>Export Users &amp; Storage Report
+            </a>
+          </div>
+        </div>
+
+        <div class="row g-3 mb-3" id="admHealthTelemetryGrid"></div>
+        <div id="admSecurityAlertsBox" class="mb-3"></div>
+
+        <h6 class="fw-bold small text-uppercase text-muted-cv mb-2">Protected Database Backups &amp; Recovery Verification</h6>
+        <div class="table-responsive">
+          <table class="table cv-table align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Backup Snapshot</th>
+                <th>Size</th>
+                <th>SHA-256 Checksum</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th class="text-end">Recovery Check</th>
+              </tr>
+            </thead>
+            <tbody id="admBackupsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SUPABASE DATABASE INTEGRATION (RUNTIME API KEY & POSTGRES MIGRATION) -->
+      <section id="adm-sec-supabase" class="glass-card p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h5 class="fw-bold mb-0"><i class="bi bi-database-fill-check text-success me-2"></i>Supabase Cloud Database Integration</h5>
+            <div class="small text-muted-cv">Connect your Supabase project live using Project URL + Service Role API Key (and optional Postgres DB URI)</div>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <span class="cv-badge cv-badge-amber" id="admSupabaseBadge">Checking...</span>
+            <a href="/api/admin/supabase/schema.sql" class="btn btn-cv-glass btn-sm text-nowrap" title="Download SQL schema for Supabase SQL Editor">
+              <i class="bi bi-filetype-sql me-1"></i>Download Schema SQL
+            </a>
+          </div>
+        </div>
+
+        <div class="row g-4">
+          <div class="col-lg-7">
+            <form id="admSupabaseForm" class="d-grid gap-3">
+              <div>
+                <label class="form-label small fw-semibold mb-1">Supabase Project URL (<code>SUPABASE_URL</code>)</label>
+                <input type="url" id="sbUrlInput" class="form-control form-control-sm cv-input mono" placeholder="https://your-project-ref.supabase.co" />
+              </div>
+              <div>
+                <label class="form-label small fw-semibold mb-1">Service Role / Secret API Key (<code>SUPABASE_SERVICE_ROLE_KEY</code>)</label>
+                <input type="password" id="sbServiceKeyInput" class="form-control form-control-sm cv-input mono" placeholder="sb_secret_... or eyJ... (saved server-side in .env)" />
+              </div>
+              <div>
+                <label class="form-label small fw-semibold mb-1">PostgreSQL Connection URI (Optional, for direct Postgres primary DB + auto tables)</label>
+                <input type="password" id="sbDbUrlInput" class="form-control form-control-sm cv-input mono" placeholder="postgresql://postgres:[YOUR-PASSWORD]@db.your-ref.supabase.co:5432/postgres" />
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="sbMigrateChk" checked />
+                <label class="form-check-label small text-muted-cv" for="sbMigrateChk">Migrate &amp; preserve existing CloudVault users, folders, files &amp; plans into Supabase</label>
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-cv-primary btn-sm fw-semibold" id="btnSbConnect">
+                  <i class="bi bi-plug-fill me-1"></i>Test, Save &amp; Connect Supabase
+                </button>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="syncSupabaseNow()">
+                  <i class="bi bi-arrow-repeat me-1"></i>Sync Data to Supabase Now
+                </button>
+              </div>
+            </form>
+          </div>
+          <div class="col-lg-5">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(16,185,129,0.06); border: 1px solid var(--border-glass);">
+              <div class="small fw-bold mb-2"><i class="bi bi-info-circle text-info me-1"></i>Supabase Live Status</div>
+              <div id="admSupabaseStatusBox" class="small text-muted-cv d-grid gap-1">
+                <div>Loading status...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- USERS SECTION -->
+      <section id="adm-sec-users" class="glass-card p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h5 class="fw-bold mb-0"><i class="bi bi-people-fill text-info me-2"></i>CloudVault Users &amp; Permissions</h5>
+          <span class="small text-muted-cv">Manage roles, verification, quotas, and account status</span>
+        </div>
+        <div class="table-responsive">
+          <table class="table cv-table align-middle">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Verification</th>
+                <th>Role</th>
+                <th>Files &amp; Usage</th>
+                <th>Quota</th>
+                <th>Status</th>
+                <th class="text-end">Admin Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admUsersBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- FILES SECTION -->
+      <section id="adm-sec-files" class="glass-card p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h5 class="fw-bold mb-0"><i class="bi bi-bucket-fill text-purple me-2"></i>Global S3 Bucket Objects</h5>
+          <input type="search" id="admFileSearch" class="form-control form-control-sm cv-input" style="max-width: 260px;" placeholder="Filter by filename, owner, or key..." oninput="renderAdminFiles()" />
+        </div>
+        <div class="table-responsive">
+          <table class="table cv-table align-middle">
+            <thead>
+              <tr>
+                <th>File Name</th>
+                <th>Owner</th>
+                <th>Size</th>
+                <th>S3 Object Key</th>
+                <th>Status</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admFilesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SHARED FILES SECTION -->
+      <section id="adm-sec-shares" class="glass-card p-4 mb-4">
+        <h5 class="fw-bold mb-3"><i class="bi bi-share-fill text-info me-2"></i>Shared Files Monitor</h5>
+        <div class="table-responsive">
+          <table class="table cv-table align-middle small">
+            <thead>
+              <tr><th>File</th><th>Owner</th><th>Recipient</th><th>Permission</th><th>Downloads</th><th>Expires</th><th>Status</th></tr>
+            </thead>
+            <tbody id="admSharesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ADVANCED ADMIN PAYMENT MANAGEMENT & SETTLEMENT DASHBOARD -->
+      <section id="adm-sec-payments" class="glass-card p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h5 class="fw-bold mb-0"><i class="bi bi-wallet2 text-info me-2"></i>Payment Management, Settlements &amp; Storage Plans</h5>
+            <div class="small text-muted-cv">Real-time Razorpay / UPI ledger, bank settlements, gateway fees, refunds &amp; downloadable reports</div>
+          </div>
+          <a href="/api/admin/payments/export" class="btn btn-cv-primary btn-sm text-nowrap" id="admExportCsvBtn">
+            <i class="bi bi-file-earmark-spreadsheet-fill me-1"></i>Download CSV Report
+          </a>
+        </div>
+
+        <!-- Revenue & Status KPI Grid -->
+        <div class="row g-3 mb-4">
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(16,185,129,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Total Revenue</div>
+              <div class="fs-5 fw-bold text-success" id="admPayTotalRev">₹0.00</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(6,182,212,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Today / Monthly</div>
+              <div class="fw-bold small mt-1" id="admPayTodayMonth">₹0 / ₹0</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(99,102,241,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Net Bank Settled</div>
+              <div class="fw-bold small mt-1 text-info" id="admPaySettled">Settled: ₹0</div>
+              <div class="text-muted-cv" style="font-size:0.7rem;" id="admPayPendingSettle">Pending: ₹0</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(168,85,247,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Gateway Fees + GST</div>
+              <div class="fs-5 fw-bold" id="admPayFees">₹0.00</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(245,158,11,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Txns (OK / Pend / Fail)</div>
+              <div class="fw-bold small mt-1" id="admPayCounts">0 / 0 / 0</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-4 col-xl-2">
+            <div class="p-3 rounded-4 h-100" style="background: rgba(244,63,94,0.10); border: 1px solid var(--border-glass);">
+              <div class="text-muted-cv small">Refunds / Upgrades</div>
+              <div class="fw-bold small mt-1" id="admPayRefUpg">₹0 / 0</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Razorpay Live / Test Gateway Credentials Configuration -->
+        <div class="p-3 rounded-4 mb-4" style="background: rgba(99,102,241,0.08); border: 1px solid var(--border-glass);">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <h6 class="fw-bold mb-0"><i class="bi bi-credit-card-2-back-fill text-info me-1"></i>Razorpay Gateway Mode &amp; API Keys</h6>
+              <div class="small text-muted-cv">Enter your Razorpay <code>rzp_test_...</code> or <code>rzp_live_...</code> keys to launch the official Razorpay Checkout popup (UPI, GPay, PhonePe, Cards, NetBanking).</div>
+            </div>
+            <span class="cv-badge cv-badge-cyan" id="admRzpModeBadge">SANDBOX</span>
+          </div>
+          <form id="admRazorpayForm" class="row g-2 align-items-end">
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">Mode</label>
+              <select id="admRzpModeSelect" class="form-select form-select-sm cv-input">
+                <option value="razorpay_sandbox">Sandbox</option>
+                <option value="razorpay_test">Razorpay Test</option>
+                <option value="razorpay_live">Razorpay Live</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold mb-1">Razorpay Key ID</label>
+              <input type="text" id="admRzpKeyId" class="form-control form-control-sm cv-input mono" placeholder="rzp_test_... or rzp_live_..." />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold mb-1">Razorpay Key Secret</label>
+              <input type="password" id="admRzpKeySecret" class="form-control form-control-sm cv-input mono" placeholder="Secret (saved in .env)" />
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">Merchant UPI VPA</label>
+              <input type="text" id="admRzpVpa" class="form-control form-control-sm cv-input mono" placeholder="merchant@upi" />
+            </div>
+            <div class="col-md-2">
+              <button type="submit" class="btn btn-cv-primary btn-sm w-100 text-nowrap">Save Razorpay</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Configurable Tiered Storage Plans -->
+        <div class="mb-4">
+          <h6 class="fw-bold small text-uppercase text-muted-cv mb-2">Configure Storage Plans (INR)</h6>
+          <div class="table-responsive">
+            <table class="table cv-table align-middle small">
+              <thead><tr><th>Code</th><th>Plan Name</th><th>Storage (GB)</th><th>Price (₹ INR)</th><th>Duration (Days)</th><th class="text-end">Save</th></tr></thead>
+              <tbody id="admPlansBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Searchable Customer Transactions & Settlement Table -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <h6 class="fw-bold small text-uppercase text-muted-cv mb-0">Customer Transactions &amp; Bank Settlements</h6>
+          <div class="d-flex gap-2">
+            <input type="search" id="admPaySearch" class="form-control form-control-sm cv-input" placeholder="Search TXN, customer, UPI..." style="width: 210px;" oninput="filterAdminPayments()" />
+            <select id="admPayStatusFilter" class="form-select form-select-sm cv-input" style="width: 130px;" onchange="filterAdminPayments()">
+              <option value="all">All Status</option>
+              <option value="paid">Paid</option>
+              <option value="pending">Pending</option>
+              <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="refunded">Refunded</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+          <table class="table cv-table align-middle small">
+            <thead>
+              <tr><th>TXN ID</th><th>Customer</th><th>Plan</th><th>Amount / Fee / Net</th><th>Method</th><th>Status</th><th>Settlement</th><th class="text-end">Actions</th></tr>
+            </thead>
+            <tbody id="admOrdersBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- LOGIN HISTORY & AUDIT LOGS SECTION -->
+      <section id="adm-sec-logs" class="row g-4">
+        <div class="col-lg-5">
+          <div class="glass-card p-4 h-100">
+            <h5 class="fw-bold mb-3"><i class="bi bi-person-lines-fill text-info me-2"></i>Login History</h5>
+            <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+              <table class="table cv-table align-middle small">
+                <thead><tr><th>Email</th><th>Device / IP</th><th>Status</th><th>Time</th></tr></thead>
+                <tbody id="admLoginHistoryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-7">
+          <div class="glass-card p-4 h-100">
+            <h5 class="fw-bold mb-3"><i class="bi bi-shield-exclamation text-warning me-2"></i>Global Security &amp; Audit Logs</h5>
+            <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+              <table class="table cv-table align-middle small">
+                <thead><tr><th>Action</th><th>Target</th><th>Details</th><th>Status</th><th>Time</th></tr></thead>
+                <tbody id="admLogsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Create User Modal -->
+<div class="modal fade" id="createUserModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Create User / Administrator</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="createUserForm">
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Full Name</label>
+            <input type="text" id="newAdmFullName" class="form-control cv-input" required minlength="2" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Email Address</label>
+            <input type="email" id="newAdmEmail" class="form-control cv-input" required />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Mobile Number (optional)</label>
+            <input type="tel" id="newAdmPhone" class="form-control cv-input" placeholder="+919876543210" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Password (min 8 chars)</label>
+            <input type="password" id="newAdmPassword" class="form-control cv-input" required minlength="8" />
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="newAdmIsAdmin" />
+            <label class="form-check-label small" for="newAdmIsAdmin">Grant Administrator Role</label>
+          </div>
+        </div>
+        <div class="modal-footer border-0">
+          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-cv-primary">Create Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Broadcast Announcement Modal -->
+<div class="modal fade" id="announcementModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Broadcast System Announcement</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="announcementForm">
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Title</label>
+            <input type="text" id="annTitle" class="form-control cv-input" value="CloudVault Maintenance & Update" required />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Message to All Users</label>
+            <textarea id="annMessage" class="form-control cv-input" rows="3" required placeholder="Enter system announcement..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-0">
+          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-cv-primary">Send Announcement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let adminData = { users: [], files: [], logs: [], shares: [], login_history: [], summary: {}, s3_bucket_info: {}, analytics: {} };
+  let admUploadsChart = null;
+  let admGrowthChart = null;
+  const CURRENT_USER_ID = "{{ current_user.user_id }}";
+
+  function esc(str) {
+    return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmtBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let val = b;
+    for (const u of units) {
+      val /= 1024;
+      if (val < 1024 || u === 'TB') return `${val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${u}`;
+    }
+    return `${val.toFixed(2)} TB`;
+  }
+
+  function switchAdminTab(tab) {
+    document.querySelectorAll('#adminSidebarNav .cv-nav-item[data-section]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.section === tab);
+    });
+    const map = {
+      users: document.getElementById('adm-sec-users'),
+      files: document.getElementById('adm-sec-files'),
+      shares: document.getElementById('adm-sec-shares'),
+      payments: document.getElementById('adm-sec-payments'),
+      logs: document.getElementById('adm-sec-logs'),
+      s3monitor: document.getElementById('adm-sec-s3monitor'),
+      monitoring: document.getElementById('adm-sec-monitoring'),
+      supabase: document.getElementById('adm-sec-supabase'),
+    };
+    if (tab === 'overview') {
+      Object.values(map).forEach(el => el.classList.remove('d-none'));
+    } else {
+      Object.entries(map).forEach(([k, el]) => el.classList.toggle('d-none', k !== tab));
+    }
+  }
+
+  async function loadAdminOverview() {
+    try {
+      const res = await fetch('/api/admin/overview', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load admin overview');
+      adminData = data;
+      const s = data.summary;
+      document.getElementById('admKpiUsers').textContent = s.total_users;
+      document.getElementById('admKpiUsersSub').textContent = `${s.active_users} active • ${s.admin_users} admin`;
+      document.getElementById('admKpiFiles').textContent = s.total_active_files;
+      document.getElementById('admKpiFilesSub').textContent = `${s.total_trashed_files} in Trash`;
+      document.getElementById('admKpiStorage').textContent = s.total_used_fmt;
+      document.getElementById('admKpiDownloads').textContent = `${s.total_downloads || 0} total downloads`;
+      document.getElementById('admKpiBlocked').textContent = s.blocked_events;
+
+      document.getElementById('admTotalQuota').textContent = s.app_quota_fmt || '256 GB';
+      document.getElementById('admUsedStorage').textContent = s.total_used_fmt;
+      document.getElementById('admAvailStorage').textContent = s.app_available_fmt || '—';
+      document.getElementById('admAppQuotaPct').textContent = `${s.app_quota_pct ?? 0}%`;
+      document.getElementById('admAppQuotaBar').style.width = `${s.app_quota_pct ?? 0}%`;
+      const qInp = document.getElementById('admAppQuotaInput');
+      if (qInp && s.app_quota_bytes) qInp.value = Math.round(s.app_quota_bytes / (1024 * 1024 * 1024));
+      if (data.s3_sse_mode) document.getElementById('admSseSelect').value = data.s3_sse_mode;
+      if (data.storage_pricing) {
+        document.getElementById('admPricePerGbInput').value = data.storage_pricing.price_per_gb;
+        document.getElementById('admCurrencySelect').value = data.storage_pricing.currency || 'USD';
+      }
+
+      renderS3Monitor();
+      renderHealthAndBackups();
+      renderAdminCharts();
+      renderAdminUsers();
+      renderAdminFiles();
+      renderAdminShares();
+      renderAdminPaymentDashboard();
+      renderAdminLoginHistory();
+      renderAdminLogs();
+      loadSupabaseStatus();
+      loadRazorpayConfig();
+      loadNotifyGatewayConfig();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderHealthAndBackups() {
+    const sys = adminData.system_health || {};
+    const db = adminData.db_health || {};
+    const mon = adminData.monitoring || {};
+    const cost = mon.cost_estimate || {};
+    if (document.getElementById('admRetentionDays')) {
+      document.getElementById('admRetentionDays').textContent = adminData.retention_days || 30;
+    }
+
+    const cards = [
+      ['Server / WSGI', `${sys.status || 'Healthy'} · ${Math.round((sys.uptime_seconds || 0) / 60)}m up`, `CPU ${sys.cpu_percent ?? 0}% · RAM ${sys.process_rss_mb ?? 0} MB (${sys.memory_percent ?? 0}%)`],
+      ['Disk & Network', `${sys.disk_free_gb ?? 0} GB free / ${sys.disk_total_gb ?? 0} GB`, `Net TX ${sys.net_sent_mb ?? 0} MB · RX ${sys.net_recv_mb ?? 0} MB`],
+      ['Database Health', `${db.status || 'Healthy'} (${(db.db_mode || '').toUpperCase()})`, `Latency ${db.latency_ms ?? 0} ms · Journal: ${db.journal_mode || 'WAL'}`],
+      ['AWS Monitoring & Cost', `${mon.telemetry_mode === 'aws_live' ? 'CloudWatch/Trail LIVE' : 'Local Telemetry Ready'}`, `Est. $${Number(cost.estimated_monthly_usd || 0).toFixed(4)}/mo (Alert >= $${cost.cost_alert_threshold_usd ?? 10})`],
+    ];
+    const grid = document.getElementById('admHealthTelemetryGrid');
+    if (grid) {
+      grid.innerHTML = cards.map(([title, mainVal, subVal]) => `
+        <div class="col-md-6 col-xl-3">
+          <div class="p-3 rounded-4 h-100" style="background: rgba(16,185,129,0.06); border: 1px solid var(--border-glass);">
+            <div class="small text-muted-cv">${esc(title)}</div>
+            <div class="fw-bold small mt-1">${esc(mainVal)}</div>
+            <div class="mono text-muted-cv mt-1" style="font-size: 0.72rem;">${esc(subVal)}</div>
+          </div>
+        </div>`).join('');
+    }
+
+    const alertsBox = document.getElementById('admSecurityAlertsBox');
+    const alerts = mon.alerts || [];
+    if (alertsBox) {
+      if (!alerts.length) {
+        alertsBox.innerHTML = `<div class="alert alert-success py-2 px-3 small mb-0 rounded-3 border-0"><i class="bi bi-shield-check me-2"></i>No active brute-force, transfer spike, or AWS spending alerts detected.</div>`;
+      } else {
+        alertsBox.innerHTML = alerts.map(a => `
+          <div class="alert alert-${a.severity === 'high' ? 'danger' : 'warning'} py-2 px-3 small mb-2 rounded-3 border-0">
+            <strong>[${esc(a.category)}]</strong> ${esc(a.message)}
+          </div>`).join('');
+      }
+    }
+
+    const bBody = document.getElementById('admBackupsBody');
+    const backups = adminData.backups || [];
+    if (bBody) {
+      if (!backups.length) {
+        bBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted-cv py-3">No backups recorded yet. Click "Run Backup Now".</td></tr>`;
+      } else {
+        bBody.innerHTML = backups.map(b => `
+          <tr>
+            <td class="mono small">${esc(b.file_name)}</td>
+            <td class="small">${esc(b.size_fmt || '')}</td>
+            <td class="mono small text-muted-cv">${esc((b.sha256_checksum || '').slice(0, 16))}...</td>
+            <td><span class="cv-badge ${b.verified ? 'cv-badge-green' : 'cv-badge-amber'}">${esc(b.status || (b.verified ? 'VERIFIED' : 'PROTECTED'))}</span></td>
+            <td class="small text-muted-cv">${esc(b.created_at_fmt || '')}</td>
+            <td class="text-end">
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="verifyBackupNow('${esc(b.backup_id)}')">
+                <i class="bi bi-patch-check me-1 text-info"></i>Verify Recovery
+              </button>
+            </td>
+          </tr>`).join('');
+      }
+    }
+  }
+
+  async function runManualDbBackup() {
+    try {
+      const res = await fetch('/api/admin/backups/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Backup failed');
+      showToast(`Created protected backup ${data.backup.file_name}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function verifyBackupNow(backupId) {
+    try {
+      const res = await fetch(`/api/admin/backups/${backupId}/verify`, { method: 'POST' });
+      const data = await res.json();
+      const v = data.verification || {};
+      if (!res.ok) throw new Error(data.error || 'Backup verification failed');
+      showToast(`Backup verified: integrity=${v.integrity_ok}, users=${v.restored_users}, files=${v.restored_files}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderS3Monitor() {
+    const b = adminData.s3_bucket_info || {};
+    const grid = document.getElementById('admS3MonitorGrid');
+    document.getElementById('admS3StatusBadge').textContent = b.status || 'Healthy';
+    const cards = [
+      ['Bucket Name', b.bucket_name || '—'],
+      ['AWS Region', b.region || '—'],
+      ['Storage Mode', (b.storage_mode || '—').toUpperCase()],
+      ['S3 Objects / Versions', `${b.object_count ?? 0} / ${b.version_count ?? 0}`],
+      ['Encrypted Vault Size', fmtBytes(b.vault_bytes || 0)],
+      ['Lifecycle & Encryption', `${b.encryption || 'AES256'} • IA 30d / Glacier 90d`],
+    ];
+    grid.innerHTML = cards.map(([k, v]) => `
+      <div class="col-6 col-md-4 col-xl-2">
+        <div class="p-3 rounded-4 h-100" style="background: rgba(6,182,212,0.08); border: 1px solid var(--border-glass);">
+          <div class="text-muted-cv" style="font-size: 0.72rem;">${esc(k)}</div>
+          <div class="fw-bold small mono text-truncate mt-1" title="${esc(v)}">${esc(v)}</div>
+        </div>
+      </div>`).join('');
+  }
+
+  function renderAdminCharts() {
+    if (typeof Chart === 'undefined') return;
+    const daily = adminData.analytics?.daily_uploads || [];
+    const monthly = adminData.analytics?.monthly_storage || [];
+
+    const ctx1 = document.getElementById('admUploadsChart')?.getContext('2d');
+    if (ctx1) {
+      if (admUploadsChart) admUploadsChart.destroy();
+      admUploadsChart = new Chart(ctx1, {
+        type: 'bar',
+        data: {
+          labels: daily.map(d => d.date),
+          datasets: [{ label: 'Daily Uploads', data: daily.map(d => d.uploads), backgroundColor: '#6366f1', borderRadius: 6 }],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } },
+          },
+        },
+      });
+    }
+
+    const ctx2 = document.getElementById('admGrowthChart')?.getContext('2d');
+    if (ctx2) {
+      if (admGrowthChart) admGrowthChart.destroy();
+      admGrowthChart = new Chart(ctx2, {
+        type: 'line',
+        data: {
+          labels: monthly.map(m => m.month),
+          datasets: [{
+            label: 'Cumulative Storage',
+            data: monthly.map(m => m.cumulative_bytes),
+            borderColor: '#06b6d4', backgroundColor: 'rgba(6,182,212,0.18)', fill: true, tension: 0.3,
+          }],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => fmtBytes(c.raw) } } },
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
+            y: { ticks: { color: '#94a3b8', callback: v => fmtBytes(v) }, grid: { color: 'rgba(148,163,184,0.12)' } },
+          },
+        },
+      });
+    }
+  }
+
+  function renderAdminUsers() {
+    const body = document.getElementById('admUsersBody');
+    body.innerHTML = adminData.users.map(u => {
+      const isSelf = u.user_id === CURRENT_USER_ID;
+      return `
+        <tr>
+          <td>
+            <div class="fw-semibold">${esc(u.full_name)}</div>
+            <div class="small text-muted-cv">${esc(u.email)}</div>
+            <div class="small mono text-muted-cv">${esc(u.phone_number || 'No phone')}</div>
+          </td>
+          <td>
+            <div class="d-grid gap-1">
+              <span class="cv-badge ${u.email_verified ? 'cv-badge-green' : 'cv-badge-amber'}">Email: ${u.email_verified ? 'Verified' : 'Pending'}</span>
+              <span class="cv-badge ${u.phone_verified ? 'cv-badge-green' : 'cv-badge-amber'}">SMS: ${u.phone_verified ? 'Verified' : 'Pending'}</span>
+            </div>
+          </td>
+          <td><span class="cv-badge ${u.is_admin ? 'cv-badge-amber' : 'cv-badge-purple'}">${u.is_admin ? 'ADMIN' : 'USER'}</span></td>
+          <td class="small">
+            <div><strong>${u.file_count}</strong> files (${esc(u.used_fmt)})</div>
+            <div class="text-muted-cv" style="font-size:0.72rem;">Avail: ${esc(u.available_fmt || u.quota_fmt)} (${u.quota_pct ?? 0}%)</div>
+          </td>
+          <td>
+            <div class="d-flex align-items-center gap-1">
+              <select class="form-select form-select-sm cv-input" style="width:auto;" onchange="updateQuota('${u.user_id}', this.value)">
+                ${[1, 5, 10, 50, 100, 256].map(gb => {
+                  const bytes = gb * 1024 * 1024 * 1024;
+                  const sel = Math.round(u.storage_quota_bytes / (1024 * 1024 * 1024)) === gb ? 'selected' : '';
+                  return `<option value="${bytes}" ${sel}>${gb} GB</option>`;
+                }).join('')}
+              </select>
+              <button class="btn btn-cv-glass btn-sm" onclick="promptCustomUserQuota('${u.user_id}', '${esc(u.email)}')" title="Custom GB Quota"><i class="bi bi-sliders"></i></button>
+            </div>
+          </td>
+          <td><span class="cv-badge ${u.is_active ? 'cv-badge-green' : 'cv-badge-rose'}">${u.is_active ? 'Active' : 'Suspended'}</span></td>
+          <td class="text-end">
+            <div class="btn-group btn-group-sm">
+              <button class="btn btn-cv-glass btn-sm" ${isSelf ? 'disabled' : ''} onclick="toggleUserFlag('${u.user_id}', 'is_admin', ${!u.is_admin})">
+                ${u.is_admin ? 'Set User' : 'Make Admin'}
+              </button>
+              <button class="btn btn-cv-glass btn-sm ${u.is_active ? 'text-warning' : 'text-success'}" ${isSelf ? 'disabled' : ''} onclick="toggleUserFlag('${u.user_id}', 'is_active', ${!u.is_active})">
+                ${u.is_active ? 'Suspend' : 'Activate'}
+              </button>
+              <button class="btn btn-outline-danger btn-sm" ${isSelf ? 'disabled' : ''} onclick="deleteUserAccount('${u.user_id}', '${esc(u.email)}')" title="Delete User">
+                <i class="bi bi-trash3"></i>
+              </button>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+  }
+
+  function renderAdminFiles() {
+    const q = (document.getElementById('admFileSearch')?.value || '').trim().toLowerCase();
+    const filtered = adminData.files.filter(f =>
+      !q || f.file_name.toLowerCase().includes(q) || f.owner_email.toLowerCase().includes(q) || f.s3_key.toLowerCase().includes(q)
+    );
+    const body = document.getElementById('admFilesBody');
+    if (!filtered.length) {
+      body.innerHTML = `<tr><td colspan="6" class="text-center text-muted-cv py-3">No matching S3 objects found.</td></tr>`;
+      return;
+    }
+    body.innerHTML = filtered.map(f => `
+      <tr>
+        <td class="fw-semibold">${esc(f.file_name)}</td>
+        <td class="small text-muted-cv">${esc(f.owner_email)}</td>
+        <td class="small">${esc(f.size_fmt)}</td>
+        <td class="mono small text-muted-cv text-truncate" style="max-width: 240px;">${esc(f.s3_key)}</td>
+        <td><span class="cv-badge ${f.is_deleted ? 'cv-badge-rose' : 'cv-badge-green'}">${f.is_deleted ? 'Trash' : 'Active'}</span></td>
+        <td class="text-end">
+          <div class="btn-group btn-group-sm">
+            <button class="btn btn-cv-glass btn-sm" onclick="adminDownloadFile('${f.file_id}')" title="Download"><i class="bi bi-download"></i></button>
+            ${f.is_deleted
+              ? `<button class="btn btn-cv-glass btn-sm text-success" onclick="adminRestoreFile('${f.file_id}', ${esc(JSON.stringify(f.file_name))})" title="Restore from Trash"><i class="bi bi-arrow-counterclockwise"></i></button>`
+              : `<button class="btn btn-cv-glass btn-sm text-warning" onclick="adminTrashFile('${f.file_id}', ${esc(JSON.stringify(f.file_name))})" title="Move to Trash"><i class="bi bi-trash3"></i></button>`}
+            <button class="btn btn-outline-danger btn-sm" onclick="adminPurgeFile('${f.file_id}', ${esc(JSON.stringify(f.file_name))})" title="Purge Forever"><i class="bi bi-trash3-fill"></i></button>
+          </div>
+        </td>
+      </tr>`).join('');
+  }
+
+  function renderAdminShares() {
+    const body = document.getElementById('admSharesBody');
+    const shares = adminData.shares || [];
+    if (!shares.length) {
+      body.innerHTML = `<tr><td colspan="7" class="text-center text-muted-cv py-3">No shared files yet.</td></tr>`;
+      return;
+    }
+    body.innerHTML = shares.map(s => `
+      <tr>
+        <td class="fw-semibold">${esc(s.file_name)}</td>
+        <td>${esc(s.owner_email)}</td>
+        <td>${esc(s.shared_with_email || 'Public Link')}</td>
+        <td><span class="cv-badge cv-badge-cyan">${esc((s.permission || 'download').toUpperCase())}</span></td>
+        <td>${s.download_count}</td>
+        <td class="text-muted-cv">${esc(s.expires_at_fmt)}</td>
+        <td><span class="cv-badge ${s.is_revoked ? 'cv-badge-rose' : 'cv-badge-green'}">${s.is_revoked ? 'Revoked' : 'Active'}</span></td>
+      </tr>`).join('');
+  }
+
+  function renderAdminLoginHistory() {
+    const body = document.getElementById('admLoginHistoryBody');
+    const list = adminData.login_history || [];
+    if (!list.length) {
+      body.innerHTML = `<tr><td colspan="4" class="text-center text-muted-cv py-3">No logins recorded yet.</td></tr>`;
+      return;
+    }
+    body.innerHTML = list.map(l => `
+      <tr>
+        <td>${esc(l.email)}</td>
+        <td><div>${esc(l.device_label)}</div><div class="mono text-muted-cv" style="font-size:0.7rem;">${esc(l.ip_address)}</div></td>
+        <td><span class="cv-badge ${l.status === 'FAILED' ? 'cv-badge-rose' : (l.is_suspicious ? 'cv-badge-amber' : 'cv-badge-green')}">${esc(l.status)}</span></td>
+        <td class="text-muted-cv">${esc(l.created_at_fmt)}</td>
+      </tr>`).join('');
+  }
+
+  function renderAdminLogs() {
+    const body = document.getElementById('admLogsBody');
+    body.innerHTML = adminData.logs.map(l => `
+      <tr>
+        <td class="mono fw-semibold">${esc(l.action)}</td>
+        <td>${esc(l.target_name)}</td>
+        <td class="text-muted-cv">${esc(l.details)}</td>
+        <td><span class="cv-badge ${l.status === 'BLOCKED' ? 'cv-badge-rose' : 'cv-badge-green'}">${esc(l.status)}</span></td>
+        <td class="text-muted-cv">${esc(l.created_at_fmt)}</td>
+      </tr>`).join('');
+  }
+
+  function openCreateUserModal() {
+    document.getElementById('createUserForm').reset();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('createUserModal')).show();
+  }
+
+  function openAnnouncementModal() {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('announcementModal')).show();
+  }
+
+  document.getElementById('admAppQuotaForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const gb = Number(document.getElementById('admAppQuotaInput').value);
+    try {
+      const res = await fetch('/api/admin/storage-quota', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ total_quota_gb: gb }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update total storage quota');
+      showToast(`Total application quota updated to ${data.app_quota_fmt}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  function promptCustomUserQuota(userId, email) {
+    const val = prompt(`Enter custom storage quota in GB for ${email}:`, '256');
+    if (val === null) return;
+    const gb = Number(val);
+    if (!Number.isFinite(gb) || gb < 0.01) {
+      showToast('Enter a valid positive number of GB', 'error');
+      return;
+    }
+    updateQuota(userId, Math.round(gb * 1024 * 1024 * 1024));
+  }
+
+  document.getElementById('createUserForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full_name: document.getElementById('newAdmFullName').value,
+          email: document.getElementById('newAdmEmail').value,
+          phone_number: document.getElementById('newAdmPhone').value,
+          password: document.getElementById('newAdmPassword').value,
+          is_admin: document.getElementById('newAdmIsAdmin').checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not create user');
+      bootstrap.Modal.getInstance(document.getElementById('createUserModal')).hide();
+      showToast('Account created successfully', 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('announcementForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: document.getElementById('annTitle').value,
+          message: document.getElementById('annMessage').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to send announcement');
+      bootstrap.Modal.getInstance(document.getElementById('announcementModal')).hide();
+      showToast(`Announcement sent to ${data.recipients} user(s)`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  async function updateQuota(userId, bytes) {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storage_quota_bytes: Number(bytes) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update quota');
+      showToast('User storage quota updated', 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function toggleUserFlag(userId, field, value) {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: value }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Update failed');
+      showToast('User permissions updated', 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function deleteUserAccount(userId, email) {
+    if (!confirm(`Delete user "${email}" and permanently purge all their S3 files?`)) return;
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete user');
+      showToast(`Deleted user ${email}`, 'info');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminDownloadFile(fileId) {
+    try {
+      const res = await fetch(`/api/admin/files/${fileId}/download`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Download failed');
+      const a = document.createElement('a');
+      a.href = data.presigned_url;
+      a.download = data.file_name || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminTrashFile(fileId, fileName) {
+    try {
+      const res = await fetch(`/api/admin/files/${fileId}/trash`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to move file to Trash');
+      showToast(`Moved "${fileName}" to Trash`, 'info');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminRestoreFile(fileId, fileName) {
+    try {
+      const res = await fetch(`/api/admin/files/${fileId}/restore`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to restore file');
+      showToast(`Restored "${fileName}" from Trash`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminPurgeFile(fileId, fileName) {
+    if (!confirm(`Permanently purge "${fileName}" from Amazon S3?`)) return;
+    try {
+      const res = await fetch(`/api/admin/files/${fileId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete file');
+      showToast(`Purged "${fileName}"`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderAdminPaymentDashboard() {
+    const pm = adminData.payment_metrics || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('admPayTotalRev', `₹${Number(pm.total_revenue_inr || 0).toFixed(2)}`);
+    set('admPayTodayMonth', `₹${Number(pm.today_revenue_inr || 0).toFixed(0)} / ₹${Number(pm.monthly_revenue_inr || 0).toFixed(0)}`);
+    set('admPaySettled', `Settled: ₹${Number(pm.settled_amount_inr || 0).toFixed(2)}`);
+    set('admPayPendingSettle', `Pending: ₹${Number(pm.pending_settlement_inr || 0).toFixed(2)}`);
+    set('admPayFees', `₹${Number(pm.total_gateway_fees_inr || 0).toFixed(2)}`);
+    set('admPayCounts', `${pm.successful_count || 0} / ${pm.pending_count || 0} / ${pm.failed_count || 0}`);
+    set('admPayRefUpg', `₹${Number(pm.refund_total_inr || 0).toFixed(0)} (${pm.refunded_count || 0}) / ${pm.storage_upgrades_count || 0}`);
+
+    const plansBody = document.getElementById('admPlansBody');
+    if (plansBody) {
+      plansBody.innerHTML = (adminData.storage_plans || []).map((p) => `
+        <tr>
+          <td class="mono fw-bold">${esc(p.code)}</td>
+          <td><input type="text" class="form-control form-control-sm cv-input" id="plName_${esc(p.code)}" value="${esc(p.name)}" /></td>
+          <td><input type="number" class="form-control form-control-sm cv-input" id="plGb_${esc(p.code)}" value="${esc(p.storage_gb)}" min="1" style="width:95px;" /></td>
+          <td><input type="number" class="form-control form-control-sm cv-input" id="plPrice_${esc(p.code)}" value="${esc(p.price_inr)}" min="0" step="1" style="width:95px;" /></td>
+          <td><input type="number" class="form-control form-control-sm cv-input" id="plDur_${esc(p.code)}" value="${esc(p.duration_days)}" min="0" style="width:85px;" /></td>
+          <td class="text-end"><button type="button" class="btn btn-cv-glass btn-sm" onclick="saveAdminPlan('${esc(p.code)}')">Save</button></td>
+        </tr>`).join('');
+    }
+    filterAdminPayments();
+  }
+
+  function filterAdminPayments() {
+    const body = document.getElementById('admOrdersBody');
+    if (!body) return;
+    const q = (document.getElementById('admPaySearch')?.value || '').trim().toLowerCase();
+    const st = (document.getElementById('admPayStatusFilter')?.value || 'all').toLowerCase();
+    const rows = (adminData.payment_transactions || []).filter((t) => {
+      if (st !== 'all' && t.status !== st) return false;
+      if (!q) return true;
+      return [t.txn_id, t.user_email, t.user_name, t.plan_name, t.gateway_order_id, t.gateway_payment_id, t.payment_method, t.upi_app]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+    });
+    const exportBtn = document.getElementById('admExportCsvBtn');
+    if (exportBtn) exportBtn.href = `/api/admin/payments/export?status=${encodeURIComponent(st)}&q=${encodeURIComponent(q)}`;
+
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="8" class="text-center text-muted-cv py-3">No matching payment transactions found.</td></tr>`;
+      return;
+    }
+    const badgeMap = { paid: 'cv-badge-green', pending: 'cv-badge-amber', created: 'cv-badge-cyan', failed: 'cv-badge-rose', cancelled: 'cv-badge-rose', refunded: 'cv-badge-purple' };
+    body.innerHTML = rows.map((t) => {
+      const feeSum = (Number(t.gateway_fee_inr || 0) + Number(t.gst_inr || 0)).toFixed(2);
+      const actions = [];
+      if (t.status === 'paid' && t.settlement_status === 'pending_settlement') {
+        actions.push(`<button class="btn btn-cv-glass btn-sm text-info" onclick="adminMarkSettled('${esc(t.txn_id)}')" title="Confirm Bank Settlement">Settle</button>`);
+      }
+      if (t.status === 'paid') {
+        actions.push(`<button class="btn btn-outline-danger btn-sm" onclick="adminRefundPayment('${esc(t.txn_id)}', ${t.amount_inr})" title="Issue Gateway Refund">Refund</button>`);
+      }
+      return `
+        <tr>
+          <td class="mono small fw-semibold">${esc(t.txn_id)}<div class="text-muted-cv" style="font-size:0.68rem;">${esc(t.gateway_order_id)}</div></td>
+          <td class="small">${esc(t.user_name)}<div class="text-muted-cv" style="font-size:0.7rem;">${esc(t.user_email)}</div></td>
+          <td class="small">${esc(t.plan_name)}</td>
+          <td class="small"><strong>₹${Number(t.amount_inr || 0).toFixed(2)}</strong><div class="text-muted-cv" style="font-size:0.68rem;">Fee ₹${feeSum} • Net ₹${Number(t.net_settlement_inr || 0).toFixed(2)}</div></td>
+          <td class="small">${esc((t.payment_method || '').toUpperCase())}${t.upi_app ? ` (${esc(t.upi_app)})` : ''}</td>
+          <td><span class="cv-badge ${badgeMap[t.status] || 'cv-badge-cyan'}">${esc((t.status || '').toUpperCase())}</span></td>
+          <td class="small">${esc(t.settlement_status)}${t.settlement_utr ? `<div class="mono text-muted-cv" style="font-size:0.68rem;">${esc(t.settlement_utr)}</div>` : ''}</td>
+          <td class="text-end"><div class="d-inline-flex gap-1">${actions.join('') || '—'}</div></td>
+        </tr>`;
+    }).join('');
+  }
+
+  async function saveAdminPlan(code) {
+    try {
+      const res = await fetch('/api/admin/plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          name: document.getElementById(`plName_${code}`).value,
+          storage_gb: Number(document.getElementById(`plGb_${code}`).value),
+          price_inr: Number(document.getElementById(`plPrice_${code}`).value),
+          duration_days: Number(document.getElementById(`plDur_${code}`).value),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update plan');
+      showToast(`Saved plan ${code}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminRefundPayment(txnId, amount) {
+    if (!confirm(`Issue gateway refund of ₹${amount} for transaction ${txnId}?`)) return;
+    try {
+      const res = await fetch(`/api/admin/payments/${txnId}/refund`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Refund failed');
+      showToast(`Refund issued for ${txnId}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function adminMarkSettled(txnId) {
+    try {
+      const res = await fetch(`/api/admin/payments/${txnId}/settle`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Settlement update failed');
+      showToast(`Confirmed bank settlement for ${txnId}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  document.getElementById('admSseForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/encryption', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sse_mode: document.getElementById('admSseSelect').value }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update encryption');
+      showToast(`Default S3 encryption updated to ${data.s3_sse_mode}`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('admPricingForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/storage-pricing', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          price_per_gb: Number(document.getElementById('admPricePerGbInput').value),
+          currency: document.getElementById('admCurrencySelect').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update pricing');
+      showToast(`Storage rate updated: ${data.pricing.currency} ${data.pricing.price_per_gb}/GB`, 'success');
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  async function loadSupabaseStatus() {
+    try {
+      const res = await fetch('/api/admin/supabase/status', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) return;
+      const sb = data.supabase || {};
+      const badge = document.getElementById('admSupabaseBadge');
+      const box = document.getElementById('admSupabaseStatusBox');
+      const sbModeEl = document.getElementById('admSidebarDbMode');
+      if (sbModeEl && sb.db_mode) sbModeEl.textContent = sb.db_mode.toUpperCase();
+      if (sb.supabase_url && document.getElementById('sbUrlInput') && !document.getElementById('sbUrlInput').value) {
+        document.getElementById('sbUrlInput').value = sb.supabase_url;
+      }
+      if (badge) {
+        if (sb.postgres_ok) {
+          badge.className = 'cv-badge cv-badge-green';
+          badge.textContent = 'Connected (Supabase Postgres)';
+        } else if (sb.rest_ok) {
+          badge.className = 'cv-badge cv-badge-cyan';
+          badge.textContent = 'Connected (Supabase REST API)';
+        } else if (sb.configured) {
+          badge.className = 'cv-badge cv-badge-amber';
+          badge.textContent = 'Configured (Needs Check)';
+        } else {
+          badge.className = 'cv-badge cv-badge-amber';
+          badge.textContent = 'Local SQLite Mode';
+        }
+      }
+      if (box) {
+        box.innerHTML = `
+          <div><strong>Active Engine:</strong> <span class="mono">${esc(sb.db_mode || 'sqlite')}</span></div>
+          <div><strong>Project URL:</strong> <span class="mono">${esc(sb.supabase_url || 'Not set')}</span></div>
+          <div><strong>Service Key:</strong> <span class="mono">${esc(sb.service_key_masked || 'Not set')}</span></div>
+          <div><strong>Postgres URI:</strong> ${sb.has_db_url ? '<span class="text-success">Configured</span>' : 'Not set (optional)'}</div>
+          <div><strong>Tables Ready:</strong> ${(sb.tables_found || []).length} / 19</div>
+          ${sb.error ? `<div class="text-danger mt-1">${esc(sb.error)}</div>` : ''}
+        `;
+      }
+    } catch (e) {}
+  }
+
+  document.getElementById('admSupabaseForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('btnSbConnect');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        supabase_url: document.getElementById('sbUrlInput').value.trim(),
+        service_role_key: document.getElementById('sbServiceKeyInput').value.trim(),
+        db_url: document.getElementById('sbDbUrlInput').value.trim(),
+        migrate_existing: Boolean(document.getElementById('sbMigrateChk')?.checked),
+      };
+      const res = await fetch('/api/admin/supabase/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to connect Supabase');
+      showToast('Supabase connected and saved successfully!', 'success');
+      loadSupabaseStatus();
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  async function syncSupabaseNow() {
+    try {
+      const res = await fetch('/api/admin/supabase/sync', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Sync failed');
+      showToast(`Synced ${data.migrated_rows ?? data.synced_rows ?? 0} records to Supabase!`, 'success');
+      loadSupabaseStatus();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function loadRazorpayConfig() {
+    try {
+      const res = await fetch('/api/admin/payments/gateway', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) return;
+      const g = data.gateway || {};
+      const badge = document.getElementById('admRzpModeBadge');
+      if (badge) {
+        badge.textContent = (g.mode || 'razorpay_sandbox').replace('razorpay_', '').toUpperCase();
+        badge.className = g.mode === 'razorpay_live' ? 'cv-badge cv-badge-green' : (g.mode === 'razorpay_test' ? 'cv-badge cv-badge-cyan' : 'cv-badge cv-badge-amber');
+      }
+      if (document.getElementById('admRzpModeSelect') && g.requested_mode) {
+        document.getElementById('admRzpModeSelect').value = g.requested_mode;
+      }
+      if (document.getElementById('admRzpKeyId') && g.key_id) {
+        document.getElementById('admRzpKeyId').value = g.key_id;
+      }
+      if (document.getElementById('admRzpVpa') && g.merchant_upi_vpa) {
+        document.getElementById('admRzpVpa').value = g.merchant_upi_vpa;
+      }
+    } catch (e) {}
+  }
+
+  document.getElementById('admRazorpayForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        payment_mode: document.getElementById('admRzpModeSelect').value,
+        key_id: document.getElementById('admRzpKeyId').value.trim(),
+        key_secret: document.getElementById('admRzpKeySecret').value.trim(),
+        merchant_upi_vpa: document.getElementById('admRzpVpa').value.trim(),
+      };
+      const res = await fetch('/api/admin/payments/gateway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save Razorpay keys');
+      document.getElementById('admRzpKeySecret').value = '';
+      showToast(`Razorpay mode updated: ${data.gateway.mode}`, 'success');
+      loadRazorpayConfig();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  async function loadNotifyGatewayConfig() {
+    try {
+      const res = await fetch('/api/admin/notifications/gateway', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) return;
+      const n = data.notify || {};
+      const b = document.getElementById('admNotifyModeBadge');
+      if (b) {
+        b.textContent = (n.notify_mode || 'local_sandbox').toUpperCase();
+        b.className = n.notify_mode === 'local_sandbox' ? 'cv-badge cv-badge-amber' : 'cv-badge cv-badge-green';
+      }
+      if (document.getElementById('admNotifyModeSel') && n.notify_mode) {
+        document.getElementById('admNotifyModeSel').value = n.notify_mode;
+      }
+    } catch (e) {}
+  }
+
+  document.getElementById('admNotifyForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const mode = document.getElementById('admNotifyModeSel').value;
+    const k1 = document.getElementById('admSmsKey1').value.trim();
+    const k2 = document.getElementById('admSmsKey2').value.trim();
+    const fromVal = document.getElementById('admSmsFrom').value.trim();
+    const payload = { notify_mode: mode };
+    if (mode === 'fast2sms' && k1) payload.fast2sms_api_key = k1;
+    if (mode === 'twilio') {
+      if (k1) payload.twilio_account_sid = k1;
+      if (k2) payload.twilio_auth_token = k2;
+      if (fromVal) payload.twilio_from_number = fromVal;
+    }
+    if (mode === 'aws') {
+      if (k1) payload.aws_access_key_id = k1;
+      if (k2) payload.aws_secret_access_key = k2;
+      if (fromVal) payload.ses_sender_email = fromVal;
+    }
+    try {
+      const res = await fetch('/api/admin/notifications/gateway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save SMS gateway');
+      showToast(`SMS gateway updated to ${data.notify_mode}`, 'success');
+      loadNotifyGatewayConfig();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', loadAdminOverview);
+</script>
+{% endblock %}

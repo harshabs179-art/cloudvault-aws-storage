@@ -1,0 +1,1076 @@
+{% extends "base.html" %}
+{% block title %}Dashboard – CloudVault AWS Cloud Storage{% endblock %}
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+{% endblock %}
+
+{% block body %}
+<div class="cv-app-shell">
+  <!-- Sidebar Navigation -->
+  <aside class="cv-sidebar" id="cvSidebar">
+    <div class="d-flex align-items-center justify-content-between mb-3 px-1">
+      <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+        <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
+        <div>
+          <div class="fw-bold fs-5 lh-1" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault AI</span></div>
+          <div class="mono text-muted-cv" style="font-size: 0.65rem;">AWS S3 • RAG ASSISTANT</div>
+        </div>
+      </a>
+      <button class="btn btn-sm d-lg-none text-muted-cv" onclick="toggleMobileSidebar()" aria-label="Close Sidebar">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <button type="button" class="btn btn-cv-primary w-100 mb-3 d-flex align-items-center justify-content-center gap-2" onclick="switchView('upload')">
+      <i class="bi bi-cloud-arrow-up-fill"></i>
+      <span>Upload New File</span>
+    </button>
+
+    <nav class="d-grid gap-1 flex-grow-1" id="sidebarNav">
+      <button class="cv-nav-item" data-view="dashboard" onclick="switchView('dashboard')">
+        <i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span>
+      </button>
+      <button class="cv-nav-item" data-view="files" onclick="switchView('files')">
+        <i class="bi bi-folder-fill"></i><span>My Files</span>
+      </button>
+      <button class="cv-nav-item" data-view="upload" onclick="switchView('upload')">
+        <i class="bi bi-cloud-upload-fill"></i><span>Upload Files</span>
+      </button>
+      <button class="cv-nav-item" data-view="ai" onclick="switchView('ai')">
+        <i class="bi bi-stars text-info"></i><span>CloudVault AI</span>
+      </button>
+      <a href="{{ url_for('ai_assistant_page') }}" class="cv-nav-item">
+        <i class="bi bi-cpu-fill text-purple"></i><span>Full AI Workspace</span>
+      </a>
+      <button class="cv-nav-item" data-view="shared" onclick="switchView('shared')">
+        <i class="bi bi-people-fill"></i><span>Shared With Me</span>
+        <span class="badge rounded-pill bg-info text-dark ms-auto" id="navSharedBadge">{{ stats.shared_with_me_count|default(0) }}</span>
+      </button>
+      <button class="cv-nav-item" data-view="recent" onclick="switchView('recent')">
+        <i class="bi bi-clock-history"></i><span>Recent Files</span>
+      </button>
+      <button class="cv-nav-item" data-view="starred" onclick="switchView('starred')">
+        <i class="bi bi-star-fill text-warning"></i><span>Starred Files</span>
+      </button>
+      <button class="cv-nav-item" data-view="duplicates" onclick="switchView('duplicates')">
+        <i class="bi bi-files"></i><span>Duplicates (SHA256)</span>
+      </button>
+      <button class="cv-nav-item" data-view="trash" onclick="switchView('trash')">
+        <i class="bi bi-trash3-fill"></i><span>Trash</span>
+        <span class="badge rounded-pill bg-secondary ms-auto" id="navTrashBadge">{{ stats.trash_count }}</span>
+      </button>
+      <button class="cv-nav-item" data-view="storage" onclick="switchView('storage')">
+        <i class="bi bi-graph-up-arrow"></i><span>Analytics &amp; Storage</span>
+      </button>
+      <button class="cv-nav-item" data-view="settings" onclick="switchView('settings')">
+        <i class="bi bi-gear-fill"></i><span>Settings</span>
+      </button>
+      <a href="{{ url_for('logout') }}" class="cv-nav-item text-danger mt-1">
+        <i class="bi bi-box-arrow-right"></i><span>Logout</span>
+      </a>
+    </nav>
+
+    <!-- Sidebar Quota Card -->
+    <div class="glass-card p-3 mt-3">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="small fw-semibold">S3 Storage</span>
+        <span class="mono small gradient-text fw-bold" id="sidebarQuotaPct">{{ stats.user.quota_pct }}%</span>
+      </div>
+      <div class="progress mb-2" style="height: 7px; background: rgba(148,163,184,0.18);">
+        <div class="progress-bar" id="sidebarQuotaBar" role="progressbar" style="width: {{ stats.user.quota_pct }}%; background: var(--grad-primary);"></div>
+      </div>
+      <div class="small text-muted-cv" id="sidebarQuotaText">
+        {{ stats.user.used_fmt }} of {{ stats.user.quota_fmt }} used
+      </div>
+      <div class="small text-info mt-1 mb-2" id="sidebarAvailableText" style="font-size: 0.72rem;">
+        Available: {{ stats.user.available_fmt }}
+      </div>
+      <button type="button" class="btn btn-cv-glass btn-sm w-100 fw-semibold" onclick="openStorageUpgradeModal()">
+        <i class="bi bi-plus-circle-fill text-info me-1"></i>Buy Extra Storage
+      </button>
+    </div>
+  </aside>
+
+  <!-- Main Workspace Area -->
+  <div class="cv-main-content">
+    <!-- Topbar -->
+    <header class="cv-topbar d-flex align-items-center justify-content-between gap-3 flex-wrap">
+      <div class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 520px;">
+        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="toggleMobileSidebar()" aria-label="Open Sidebar">
+          <i class="bi bi-list fs-5"></i>
+        </button>
+        <div class="input-group">
+          <span class="input-group-text cv-input border-end-0"><i class="bi bi-search text-muted-cv"></i></span>
+          <input type="search" id="globalSearchInput" class="form-control cv-input border-start-0" placeholder="Smart search by filename, tag, AI category, or folder..." />
+        </div>
+      </div>
+
+      <div class="d-flex align-items-center gap-2">
+        {% if stats.user.is_admin %}
+        <a href="{{ url_for('admin_dashboard_page') }}" class="btn btn-cv-glass btn-sm" style="border-color: rgba(245, 158, 11, 0.45);">
+          <i class="bi bi-shield-lock-fill text-warning me-1"></i><span class="d-none d-sm-inline">Admin Console</span>
+        </a>
+        {% endif %}
+        <button type="button" class="btn btn-cv-glass btn-sm position-relative" id="notifBellBtn" onclick="openNotificationsModal()" title="Notifications">
+          <i class="bi bi-bell-fill"></i>
+          <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger {{ 'd-none' if (stats.user.unread_notifications|default(0)) == 0 else '' }}" id="notifUnreadBadge">
+            {{ stats.user.unread_notifications|default(0) }}
+          </span>
+        </button>
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" title="Switch Light/Dark Theme">
+          <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+          <span data-theme-label class="ms-1 d-none d-md-inline">{{ 'Dark Mode' if theme == 'light' else 'Light Mode' }}</span>
+        </button>
+        <button type="button" class="btn btn-cv-primary btn-sm" onclick="openNewFolderModal()">
+          <i class="bi bi-folder-plus me-1"></i><span class="d-none d-sm-inline">New Folder</span>
+        </button>
+        <div class="glass-card px-3 py-1 d-flex align-items-center gap-2">
+          <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white" style="width: 30px; height: 30px; background: var(--grad-primary);" id="topbarAvatar">
+            {{ stats.user.full_name[0]|upper }}
+          </div>
+          <div class="d-none d-sm-block lh-sm">
+            <div class="small fw-bold" id="topbarUserName">{{ stats.user.full_name }}</div>
+            <div class="text-muted-cv" style="font-size: 0.7rem;" id="topbarUserEmail">{{ stats.user.email }}</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dynamic Views Container -->
+    <main class="p-3 p-md-4 flex-grow-1">
+
+      <!-- 1. DASHBOARD OVERVIEW -->
+      <section id="view-dashboard" class="cv-view">
+        <!-- Storage Quota Warning Banner (80%, 90%, 100%) -->
+        <div id="storageWarningBanner" class="alert d-none rounded-4 mb-3 align-items-center justify-content-between" role="alert">
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-exclamation-triangle-fill fs-5"></i>
+            <span id="storageWarningText" class="fw-semibold"></span>
+          </div>
+          <button class="btn btn-sm btn-outline-light" onclick="switchView('files')">Manage Files</button>
+        </div>
+
+        <div class="glass-card p-4 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <span class="cv-badge cv-badge-purple mb-2"><i class="bi bi-clouds-fill"></i> {{ bucket_name }} • {{ storage_mode|upper }}</span>
+            <h2 class="fw-bold mb-1">Welcome back, <span class="gradient-text" id="welcomeUserName">{{ stats.user.full_name }}</span></h2>
+            <p class="text-muted-cv mb-0">Manage your encrypted Amazon S3 objects, AI PDF summaries, and shared workspace.</p>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-cv-primary" onclick="switchView('upload')"><i class="bi bi-cloud-arrow-up-fill me-2"></i>Upload Files</button>
+            <button class="btn btn-cv-glass" onclick="openStorageUpgradeModal()"><i class="bi bi-credit-card-fill text-info me-2"></i>Buy Storage</button>
+            <button class="btn btn-cv-glass" onclick="switchView('ai')"><i class="bi bi-stars text-info me-2"></i>Ask AI Assistant</button>
+            <button class="btn btn-cv-glass" onclick="openNewFolderModal()"><i class="bi bi-folder-plus me-2"></i>New Folder</button>
+          </div>
+        </div>
+
+        <!-- Storage Summary Strip (Total 256 GB, Used, Available, Percentage) -->
+        <div class="glass-card p-3 p-md-4 mb-4">
+          <div class="row g-3 align-items-center">
+            <div class="col-6 col-md-3">
+              <div class="small text-muted-cv">Total Storage</div>
+              <div class="fs-4 fw-bold gradient-text" id="dashTotalQuota">{{ stats.user.quota_fmt }}</div>
+              <div class="small text-muted-cv" style="font-size:0.72rem;">App Pool: {{ stats.user.app_quota_fmt }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="small text-muted-cv">Used Storage</div>
+              <div class="fs-4 fw-bold" id="dashUsedStorage">{{ stats.user.used_fmt }}</div>
+              <div class="small text-muted-cv" style="font-size:0.72rem;">Actual S3 objects</div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="small text-muted-cv">Available Storage</div>
+              <div class="fs-4 fw-bold text-info" id="dashAvailableStorage">{{ stats.user.available_fmt }}</div>
+              <div class="small text-muted-cv" style="font-size:0.72rem;">Remaining quota</div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="small text-muted-cv">Storage Usage</div>
+              <div class="fs-4 fw-bold" id="dashQuotaPct">{{ stats.user.quota_pct }}%</div>
+              <div class="progress mt-1" style="height: 8px; background: rgba(148,163,184,0.18);">
+                <div class="progress-bar" id="dashQuotaBar" style="width: {{ stats.user.quota_pct }}%; background: var(--grad-primary);"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI Row -->
+        <div class="row g-3 mb-4">
+          <div class="col-sm-6 col-xl-3">
+            <div class="glass-card glass-card-hover p-3 h-100">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small text-muted-cv fw-semibold">Total Uploaded Files</span>
+                <span class="file-type-pill cat-word" style="width:36px;height:36px;font-size:1rem;"><i class="bi bi-files"></i></span>
+              </div>
+              <div class="fs-2 fw-bold" id="kpiTotalFiles">{{ stats.total_files }}</div>
+              <div class="small text-muted-cv">Stored in Amazon S3</div>
+            </div>
+          </div>
+          <div class="col-sm-6 col-xl-3">
+            <div class="glass-card glass-card-hover p-3 h-100">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small text-muted-cv fw-semibold">Total Storage Used</span>
+                <span class="file-type-pill cat-image" style="width:36px;height:36px;font-size:1rem;"><i class="bi bi-hdd-fill"></i></span>
+              </div>
+              <div class="fs-2 fw-bold" id="kpiUsedStorage">{{ stats.user.used_fmt }}</div>
+              <div class="small text-muted-cv" id="kpiQuotaLabel">of {{ stats.user.quota_fmt }} ({{ stats.user.quota_pct }}%)</div>
+            </div>
+          </div>
+          <div class="col-sm-6 col-xl-3">
+            <div class="glass-card glass-card-hover p-3 h-100" style="cursor:pointer;" onclick="switchView('starred')">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small text-muted-cv fw-semibold">Starred Files</span>
+                <span class="file-type-pill cat-powerpoint" style="width:36px;height:36px;font-size:1rem;"><i class="bi bi-star-fill"></i></span>
+              </div>
+              <div class="fs-2 fw-bold" id="kpiStarredCount">{{ stats.starred_count }}</div>
+              <div class="small text-muted-cv">Important pinned items</div>
+            </div>
+          </div>
+          <div class="col-sm-6 col-xl-3">
+            <div class="glass-card glass-card-hover p-3 h-100" style="cursor:pointer;" onclick="switchView('files')">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small text-muted-cv fw-semibold">Folders &amp; Shares</span>
+                <span class="file-type-pill cat-excel" style="width:36px;height:36px;font-size:1rem;"><i class="bi bi-folder-check"></i></span>
+              </div>
+              <div class="fs-2 fw-bold"><span id="kpiFolderCount">{{ stats.total_folders }}</span> <span class="fs-6 text-muted-cv fw-normal">/ <span id="kpiShareCount">{{ stats.active_shares }}</span> shares</span></div>
+              <div class="small text-muted-cv">Organized workspace</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Storage Usage Chart + File Categories + Profile Card -->
+        <div class="row g-4 mb-4">
+          <div class="col-lg-5">
+            <div class="glass-card p-4 h-100">
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">Storage Usage Chart</h5>
+                <span class="cv-badge cv-badge-cyan">Live S3 Metrics</span>
+              </div>
+              <div style="height: 230px; position: relative;">
+                <canvas id="dashboardStorageChart"></canvas>
+              </div>
+              <div class="mt-3 small text-muted-cv text-center">Breakdown across PDF, Images, Office Docs, Code &amp; Archives</div>
+            </div>
+          </div>
+
+          <div class="col-lg-7">
+            <div class="glass-card p-4 h-100 d-flex flex-column justify-content-between">
+              <div>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <h5 class="fw-bold mb-0">File Categories</h5>
+                  <span class="small text-muted-cv">Click a category to filter</span>
+                </div>
+                <div class="row g-2" id="dashboardCategoriesGrid"></div>
+              </div>
+
+              <div class="mt-4 p-3 rounded-4 d-flex flex-wrap align-items-center justify-content-between gap-2" style="background: rgba(124, 58, 237, 0.1); border: 1px solid var(--border-glass);">
+                <div class="d-flex align-items-center gap-3">
+                  <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white" style="width: 44px; height: 44px; background: var(--grad-primary);" id="profileCardAvatar">
+                    {{ stats.user.full_name[0]|upper }}
+                  </div>
+                  <div>
+                    <div class="fw-bold" id="profileCardName">{{ stats.user.full_name }}</div>
+                    <div class="small text-muted-cv"><span id="profileCardRole">{{ stats.user.role }}</span> • <span class="mono">{{ stats.user.s3_prefix }}</span></div>
+                  </div>
+                </div>
+                <button class="btn btn-cv-glass btn-sm" onclick="switchView('settings')">Account Settings</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Uploads Table -->
+        <div class="glass-card p-4">
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h5 class="fw-bold mb-0">Recent Uploads</h5>
+            <button class="btn btn-cv-glass btn-sm" onclick="switchView('recent')">View All Recent <i class="bi bi-arrow-right ms-1"></i></button>
+          </div>
+          <div class="table-responsive">
+            <table class="table cv-table align-middle">
+              <thead>
+                <tr>
+                  <th>File Name</th>
+                  <th>AI Tags</th>
+                  <th>Size</th>
+                  <th>Folder</th>
+                  <th>Upload Date</th>
+                  <th class="text-end">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="dashboardRecentBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. MY FILES (And Recent / Starred / Duplicates / Trash) -->
+      <section id="view-files" class="cv-view d-none">
+        <div class="glass-card p-3 p-md-4 mb-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+              <h4 class="fw-bold mb-1" id="filesViewTitle">My Files</h4>
+              <nav aria-label="breadcrumb" id="folderBreadcrumbs"></nav>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+              <button class="btn btn-cv-glass btn-sm d-none" id="btnBulkZipDownload" onclick="downloadSelectedZip()">
+                <i class="bi bi-file-earmark-zip-fill text-info me-1"></i>Download ZIP (<span id="bulkSelectedCount">0</span>)
+              </button>
+              <button class="btn btn-outline-danger btn-sm d-none" id="btnBulkTrash" onclick="trashSelectedFiles()">
+                <i class="bi bi-trash3 me-1"></i>Move to Trash (<span id="bulkTrashCount">0</span>)
+              </button>
+              <select id="filterCategorySelect" class="form-select form-select-sm cv-input" style="width: auto;" onchange="reloadFilesView()">
+                <option value="all">All Types</option>
+                <option value="pdf">PDF</option>
+                <option value="image">Images</option>
+                <option value="word">Word</option>
+                <option value="excel">Excel / CSV</option>
+                <option value="powerpoint">PowerPoint</option>
+                <option value="text">Text &amp; Code</option>
+                <option value="zip">ZIP Archives</option>
+                <option value="other">Other</option>
+              </select>
+              <select id="sortFilesSelect" class="form-select form-select-sm cv-input" style="width: auto;" onchange="reloadFilesView()">
+                <option value="date_desc">Newest First</option>
+                <option value="date_asc">Oldest First</option>
+                <option value="name_asc">Name (A → Z)</option>
+                <option value="name_desc">Name (Z → A)</option>
+                <option value="size_desc">Largest First</option>
+                <option value="size_asc">Smallest First</option>
+              </select>
+              <button class="btn btn-cv-glass btn-sm" id="btnToggleViewMode" onclick="toggleFilesLayout()" title="Toggle Grid / List View">
+                <i class="bi bi-grid-3x3-gap-fill" id="layoutToggleIcon"></i>
+              </button>
+              <button class="btn btn-cv-primary btn-sm" id="btnViewUploadShortcut" onclick="switchView('upload')">
+                <i class="bi bi-plus-lg me-1"></i>Upload
+              </button>
+              <button class="btn btn-outline-danger btn-sm d-none" id="btnEmptyTrash" onclick="emptyTrash()">
+                <i class="bi bi-trash3 me-1"></i>Empty Trash
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="foldersSection" class="mb-4">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="text-muted-cv text-uppercase small fw-bold mb-0">Folders</h6>
+            <button class="btn btn-cv-glass btn-sm" onclick="openNewFolderModal()"><i class="bi bi-folder-plus me-1"></i>New Folder</button>
+          </div>
+          <div class="row g-3" id="foldersGrid"></div>
+        </div>
+
+        <div class="glass-card p-3 p-md-4">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="text-muted-cv text-uppercase small fw-bold mb-0" id="filesCountLabel">Files (0)</h6>
+            <span class="small text-muted-cv" id="activeFilterBadge"></span>
+          </div>
+          <div id="filesContainer"></div>
+          <div id="filesPaginationBar" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-3 border-top d-none" style="border-color: var(--border-glass) !important;">
+            <div class="small text-muted-cv" id="filesPageInfo">Page 1 of 1</div>
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-cv-glass btn-sm" id="btnFilesPrev" onclick="changeFilesPage(-1)"><i class="bi bi-chevron-left"></i> Prev</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" id="btnFilesNext" onclick="changeFilesPage(1)">Next <i class="bi bi-chevron-right"></i></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. UPLOAD FILES VIEW -->
+      <section id="view-upload" class="cv-view d-none">
+        <div class="glass-card p-4 p-lg-5">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+            <div>
+              <h4 class="fw-bold mb-1">Upload Files to Amazon S3</h4>
+              <p class="text-muted-cv mb-0">Pre-upload SHA-256 duplicate warning, server-side encryption (SSE-S3 / SSE-KMS), and automatic temporary file expiry.</p>
+            </div>
+            <div class="row g-2" style="min-width: 320px; max-width: 680px;">
+              <div class="col-sm-4">
+                <label class="form-label small fw-semibold mb-1">Destination Folder</label>
+                <select id="uploadTargetFolder" class="form-select cv-input"></select>
+              </div>
+              <div class="col-sm-4">
+                <label class="form-label small fw-semibold mb-1">Auto-Expiry</label>
+                <select id="uploadExpirySelect" class="form-select cv-input">
+                  <option value="0" selected>Never (Permanent)</option>
+                  <option value="1">1 Hour (Temporary)</option>
+                  <option value="24">24 Hours</option>
+                  <option value="168">7 Days</option>
+                  <option value="720">30 Days</option>
+                </select>
+              </div>
+              <div class="col-sm-4">
+                <label class="form-label small fw-semibold mb-1">S3 Encryption</label>
+                <select id="uploadSseSelect" class="form-select cv-input">
+                  <option value="AES256" {{ 'selected' if default_sse_mode != 'aws:kms' else '' }}>SSE-S3 (AES-256)</option>
+                  <option value="aws:kms" {{ 'selected' if default_sse_mode == 'aws:kms' else '' }}>SSE-KMS (AWS KMS)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="cv-dropzone mb-4" id="uploadDropzone">
+            <div class="mb-3">
+              <span class="brand-mark" style="width: 60px; height: 60px; font-size: 1.7rem;">
+                <i class="bi bi-cloud-arrow-up-fill"></i>
+              </span>
+            </div>
+            <h5 class="fw-bold mb-2">Drag &amp; Drop your files here</h5>
+            <p class="text-muted-cv small mb-3">
+              Supports PDF, Images, Word (.docx), Excel (.xlsx/.csv), PowerPoint (.pptx), Text/Code, and ZIP archives (up to 250 MB)
+            </p>
+            <input type="file" id="uploadFileInput" multiple class="d-none" />
+            <button type="button" class="btn btn-cv-primary px-4" onclick="document.getElementById('uploadFileInput').click()">
+              <i class="bi bi-folder2-open me-2"></i>Select Files from Device
+            </button>
+          </div>
+
+          <div id="uploadProgressList" class="d-grid gap-3"></div>
+        </div>
+      </section>
+
+      <!-- 4. CLOUDVAULT AI ASSISTANT -->
+      <section id="view-ai" class="cv-view d-none">
+        <div class="row g-4">
+          <div class="col-lg-4">
+            <div class="glass-card p-4 h-100 d-flex flex-column">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold mb-0"><i class="bi bi-file-earmark-pdf-fill text-danger me-2"></i>Select Documents</h5>
+                <button class="btn btn-cv-glass btn-sm" onclick="clearAiHistory()" title="Clear Chat"><i class="bi bi-trash3"></i></button>
+              </div>
+              <p class="small text-muted-cv mb-2">Choose uploaded PDFs/docs or attach a new file for RAG Q&amp;A and Document Tools.</p>
+              <div id="aiDocumentPicker" class="d-grid gap-2 overflow-y-auto" style="max-height: 420px; overflow-x: hidden;"></div>
+            </div>
+          </div>
+
+          <div class="col-lg-8">
+            <div class="glass-card p-4 d-flex flex-column" style="min-height: 560px;">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                  <h5 class="fw-bold mb-0"><i class="bi bi-stars text-info me-2"></i>CloudVault AI Assistant</h5>
+                  <div class="small text-muted-cv">Cloud Chat · Hybrid PDF RAG · Live 256 GB Storage Advisor</div>
+                </div>
+                <a href="{{ url_for('ai_assistant_page') }}" class="btn btn-cv-glass btn-sm text-nowrap">
+                  <i class="bi bi-arrows-fullscreen me-1"></i>Full AI Page
+                </a>
+              </div>
+
+              <!-- Modes & Document Tools -->
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="dashAiModeBar">
+                <button type="button" class="cv-ai-mode-pill active" data-mode="auto" onclick="setDashboardAiMode('auto')">Auto</button>
+                <button type="button" class="cv-ai-mode-pill" data-mode="chat" onclick="setDashboardAiMode('chat')">Cloud Chat</button>
+                <button type="button" class="cv-ai-mode-pill" data-mode="pdf" onclick="setDashboardAiMode('pdf')">PDF RAG</button>
+                <button type="button" class="cv-ai-mode-pill" data-mode="storage" onclick="setDashboardAiMode('storage')">Storage AI</button>
+              </div>
+
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="runDashboardAiTool('summarize')">Summarize</button>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="runDashboardAiTool('notes')">Study Notes</button>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="runDashboardAiTool('quiz')">Quiz / Q&amp;A</button>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="runDashboardAiTool('translate')">Translate</button>
+                <select id="dashAiLang" class="form-select form-select-sm cv-input py-1" style="width: 110px;">
+                  <option value="Spanish">Spanish</option>
+                  <option value="French">French</option>
+                  <option value="German">German</option>
+                  <option value="Hindi">Hindi</option>
+                </select>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="runDashboardAiCategorize()">Auto-Categorize</button>
+              </div>
+
+              <div class="d-flex flex-wrap gap-2 mb-3">
+                <button type="button" class="cv-ai-chip" onclick="askAiQuick('How much storage have I used?')">Storage used?</button>
+                <button type="button" class="cv-ai-chip" onclick="askAiQuick('Which files are largest?')">Largest files</button>
+                <button type="button" class="cv-ai-chip" onclick="askAiQuick('Explain AWS S3 pre-signed URLs')">Explain AWS S3</button>
+                <button type="button" class="cv-ai-chip" onclick="askAiQuick('Find important points.')">Important points</button>
+                <button type="button" class="cv-ai-chip" onclick="askAiQuick('Explain chapter 2.')">Explain chapter 2</button>
+              </div>
+
+              <div id="aiChatMessages" class="flex-grow-1 p-3 rounded-4 mb-3 d-grid gap-3 overflow-y-auto" style="background: rgba(2, 6, 23, 0.35); border: 1px solid var(--border-glass); max-height: 350px; align-content: start;">
+                <div class="small text-muted-cv text-center my-auto">Select a PDF, ask about your live S3 storage, or ask any AWS &amp; cloud computing question.</div>
+              </div>
+
+              <form id="aiQuestionForm" class="d-flex flex-column gap-2">
+                <div id="dashAiAttachBadge" class="d-none px-2 py-1 rounded-3 small d-flex align-items-center justify-content-between" style="background: rgba(6,182,212,0.16); border: 1px solid rgba(6,182,212,0.35);">
+                  <span class="text-truncate" id="dashAiAttachName"></span>
+                  <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearDashAiAttachment()"><i class="bi bi-x-circle-fill"></i></button>
+                </div>
+                <div class="d-flex gap-2">
+                  <label class="btn btn-cv-glass px-3 mb-0 text-nowrap" title="Attach file to S3 & analyze">
+                    <i class="bi bi-paperclip"></i>
+                    <input type="file" id="dashAiAttachInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log" />
+                  </label>
+                  <input type="text" id="aiQuestionInput" class="form-control cv-input" placeholder="Ask CloudVault AI (cloud concepts, live S3 storage, or PDF questions)..." required />
+                  <button type="submit" class="btn btn-cv-primary px-4 text-nowrap" id="aiAskBtn">
+                    <i class="bi bi-send-fill me-1"></i>Ask AI
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. SHARED WITH ME & TEAM FOLDERS -->
+      <section id="view-shared" class="cv-view d-none">
+        <div class="glass-card p-4 mb-4">
+          <h5 class="fw-bold mb-3"><i class="bi bi-people-fill text-info me-2"></i>Files Shared With Me</h5>
+          <div class="table-responsive">
+            <table class="table cv-table align-middle">
+              <thead>
+                <tr>
+                  <th>File Name</th>
+                  <th>Shared By</th>
+                  <th>Permission</th>
+                  <th>Size</th>
+                  <th class="text-end">Action</th>
+                </tr>
+              </thead>
+              <tbody id="sharedWithMeBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="glass-card p-4">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="fw-bold mb-0"><i class="bi bi-diagram-3-fill text-purple me-2"></i>Team Collaboration Folders</h5>
+            <button class="btn btn-cv-primary btn-sm" onclick="openNewFolderModal(true)"><i class="bi bi-folder-plus me-1"></i>New Team Folder</button>
+          </div>
+          <div class="row g-3" id="teamFoldersGrid"></div>
+        </div>
+      </section>
+
+      <!-- 6. ANALYTICS & STORAGE VIEW -->
+      <section id="view-storage" class="cv-view d-none">
+        <div class="row g-4 mb-4">
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">Daily Upload Statistics (Last 14 Days)</h5>
+              <div style="height: 240px;"><canvas id="dailyUploadsChart"></canvas></div>
+            </div>
+          </div>
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">Category Storage Breakdown</h5>
+              <div style="height: 240px;"><canvas id="storageDetailChart"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">AWS S3 Bucket &amp; Lifecycle Policy</h5>
+              <div class="d-grid gap-2">
+                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(6,182,212,0.08); border: 1px solid var(--border-glass);">
+                  <span class="text-muted-cv">S3 Bucket</span><strong class="mono">{{ bucket_name }}</strong>
+                </div>
+                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(124,58,237,0.08); border: 1px solid var(--border-glass);">
+                  <span class="text-muted-cv">Storage Engine / Region</span><strong class="mono">{{ storage_mode|upper }} • {{ aws_region }}</strong>
+                </div>
+                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(16,185,129,0.08); border: 1px solid var(--border-glass);">
+                  <span class="text-muted-cv">Lifecycle &amp; Encryption</span><strong class="small text-success">{{ default_sse_mode|default('AES256') }} • IA (30d) → Glacier (90d)</strong>
+                </div>
+                <button type="button" class="btn btn-cv-primary mt-2" onclick="openStorageUpgradeModal()">
+                  <i class="bi bi-credit-card-2-front-fill me-2"></i>Pay &amp; Add Custom Extra GB Storage
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">Recent Login History</h5>
+              <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+                <table class="table cv-table align-middle small">
+                  <thead><tr><th>Device</th><th>IP</th><th>Status</th><th>Time</th></tr></thead>
+                  <tbody id="userLoginHistoryBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card p-4">
+          <h5 class="fw-bold mb-3">Security &amp; Activity Audit Logs</h5>
+          <div class="table-responsive">
+            <table class="table cv-table align-middle">
+              <thead>
+                <tr><th>Action</th><th>Target</th><th>Details</th><th>Status</th><th>Timestamp</th></tr>
+              </thead>
+              <tbody id="storageLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. SETTINGS VIEW -->
+      <section id="view-settings" class="cv-view d-none">
+        <div class="row g-4">
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">Profile, Verification &amp; 2FA</h5>
+              <form id="settingsProfileForm" class="d-grid gap-3">
+                <div>
+                  <label class="form-label small fw-semibold">Full Name</label>
+                  <input type="text" id="setFullName" class="form-control cv-input" value="{{ stats.user.full_name }}" required />
+                </div>
+                <div>
+                  <div class="d-flex justify-content-between align-items-center">
+                    <label class="form-label small fw-semibold">Email Address</label>
+                    <span class="cv-badge {{ 'cv-badge-green' if stats.user.email_verified else 'cv-badge-amber' }} mb-1">
+                      {{ 'Verified (SES)' if stats.user.email_verified else 'Unverified' }}
+                    </span>
+                  </div>
+                  <input type="email" class="form-control cv-input" value="{{ stats.user.email }}" disabled />
+                </div>
+                <div>
+                  <div class="d-flex justify-content-between align-items-center">
+                    <label class="form-label small fw-semibold">Mobile Number</label>
+                    <span class="cv-badge {{ 'cv-badge-green' if stats.user.phone_verified else 'cv-badge-amber' }} mb-1">
+                      {{ 'Verified (SNS)' if stats.user.phone_verified else 'Unverified' }}
+                    </span>
+                  </div>
+                  <input type="tel" id="setPhone" class="form-control cv-input" value="{{ stats.user.phone_number }}" placeholder="+919876543210" />
+                </div>
+                {% if not stats.user.email_verified or not stats.user.phone_verified %}
+                <div>
+                  <a href="{{ url_for('verify_contact_page') }}" class="btn btn-cv-glass btn-sm w-100" style="border-color: rgba(6,182,212,0.45);">
+                    <i class="bi bi-shield-check text-info me-1"></i>Verify Email &amp; Mobile via 6-Digit OTP
+                  </a>
+                </div>
+                {% endif %}
+                <div>
+                  <label class="form-label small fw-semibold">Role / Title</label>
+                  <input type="text" id="setRole" class="form-control cv-input" value="{{ stats.user.role }}" />
+                </div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="setTwoFactor" {{ 'checked' if stats.user.two_factor_enabled else '' }} />
+                  <label class="form-check-label small fw-semibold" for="setTwoFactor">Enable Two-Factor Authentication (OTP on Login)</label>
+                </div>
+                <div>
+                  <label class="form-label small fw-semibold">Theme Preference</label>
+                  <select id="setTheme" class="form-select cv-input">
+                    <option value="dark" {{ 'selected' if theme == 'dark' else '' }}>Dark Navy &amp; Purple</option>
+                    <option value="light" {{ 'selected' if theme == 'light' else '' }}>Light Frost</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-cv-primary">Save Profile Settings</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+              <h5 class="fw-bold mb-3">Change Password &amp; Security</h5>
+              <form id="settingsPasswordForm" class="d-grid gap-3">
+                <div>
+                  <label class="form-label small fw-semibold">Current Password</label>
+                  <input type="password" id="setCurrentPw" class="form-control cv-input" required />
+                </div>
+                <div>
+                  <label class="form-label small fw-semibold">New Password (min 8 chars)</label>
+                  <input type="password" id="setNewPw" class="form-control cv-input" minlength="8" required />
+                </div>
+                <div>
+                  <label class="form-label small fw-semibold">Confirm New Password</label>
+                  <input type="password" id="setConfirmPw" class="form-control cv-input" minlength="8" required />
+                </div>
+                <button type="submit" class="btn btn-cv-glass">Update Password</button>
+              </form>
+
+              <div class="mt-3 pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-color: var(--border-glass) !important;">
+                <div>
+                  <div class="small fw-semibold">Active Sessions &amp; Auto-Expiry</div>
+                  <div class="text-muted-cv" style="font-size: 0.75rem;">Sessions expire automatically after inactivity. Sign out everywhere if you used a shared device.</div>
+                </div>
+                <button type="button" class="btn btn-outline-danger btn-sm text-nowrap" onclick="logoutAllSessions()">
+                  <i class="bi bi-shield-x me-1"></i>Logout All Sessions
+                </button>
+              </div>
+
+              <div class="mt-4 p-3 rounded-4" style="background: rgba(16,185,129,0.08); border: 1px solid var(--border-glass);">
+                <div class="fw-semibold small mb-1"><i class="bi bi-shield-lock-fill text-success me-1"></i>IAM &amp; Key Protection</div>
+                <div class="small text-muted-cv">Your S3 prefix is <span class="mono">{{ stats.user.s3_prefix }}</span>. AWS secret keys remain strictly on the Flask backend and are never sent to the browser.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- MODALS -->
+<div class="modal fade" id="newFolderModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Create New Folder</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="newFolderForm">
+        <div class="modal-body d-grid gap-2">
+          <label class="form-label small fw-semibold">Folder Name</label>
+          <input type="text" id="newFolderNameInput" class="form-control cv-input" placeholder="e.g., Semester Project" required />
+          <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="newFolderIsTeam" />
+            <label class="form-check-label small" for="newFolderIsTeam">Shared Team Folder (collaboration)</label>
+          </div>
+          <div class="small text-muted-cv">Parent location: <span class="mono" id="newFolderParentLabel">/</span></div>
+        </div>
+        <div class="modal-footer border-0">
+          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-cv-primary">Create Folder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="renameFileModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Rename File</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="renameFileForm">
+        <div class="modal-body">
+          <input type="hidden" id="renameFileId" />
+          <label class="form-label small fw-semibold">New File Name</label>
+          <input type="text" id="renameFileNameInput" class="form-control cv-input" required />
+        </div>
+        <div class="modal-footer border-0">
+          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-cv-primary">Save Name</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="moveFileModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Move File to Folder</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="moveFileForm">
+        <div class="modal-body">
+          <input type="hidden" id="moveFileId" />
+          <div class="small text-muted-cv mb-2">Moving: <strong id="moveFileNameLabel"></strong></div>
+          <label class="form-label small fw-semibold">Destination Folder</label>
+          <select id="moveTargetFolderSelect" class="form-select cv-input"></select>
+        </div>
+        <div class="modal-footer border-0">
+          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-cv-primary">Move File</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="previewFileModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <div>
+          <h5 class="modal-title fw-bold" id="previewFileTitle">File Preview</h5>
+          <div class="small text-muted-cv mono" id="previewFileMeta"></div>
+        </div>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="previewFileBody" style="min-height: 280px;"></div>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Close</button>
+        <button type="button" class="btn btn-cv-primary" id="previewDownloadBtn"><i class="bi bi-cloud-arrow-down-fill me-1"></i>Download</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Version History Modal -->
+<div class="modal fade" id="versionHistoryModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">S3 Document Version History</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted-cv mb-3">File: <strong id="versionFileNameLabel"></strong></div>
+        <div class="table-responsive">
+          <table class="table cv-table align-middle small">
+            <thead><tr><th>Version</th><th>Size</th><th>Class</th><th>Created</th><th class="text-end">Action</th></tr></thead>
+            <tbody id="versionHistoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Enhanced Share Link Modal -->
+<div class="modal fade" id="shareFileModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">Share File Securely</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="shareCreateForm">
+        <div class="modal-body d-grid gap-3">
+          <input type="hidden" id="shareFileIdInput" />
+          <div class="small text-muted-cv">Sharing: <strong id="shareFileNameLabel"></strong></div>
+          <div>
+            <label class="form-label small fw-semibold">Share With User Email (optional)</label>
+            <input type="email" id="shareRecipientEmail" class="form-control cv-input" placeholder="colleague@cloudvault.io" />
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Permission</label>
+              <select id="sharePermissionSelect" class="form-select cv-input">
+                <option value="download">View &amp; Download</option>
+                <option value="view">View Only</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Expiration</label>
+              <select id="shareExpirySelect" class="form-select cv-input">
+                <option value="3600">1 Hour</option>
+                <option value="86400" selected>24 Hours</option>
+                <option value="604800">7 Days</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Link Password (optional)</label>
+            <input type="password" id="sharePasswordInput" class="form-control cv-input" placeholder="Leave blank for no password" />
+          </div>
+          <button type="submit" class="btn btn-cv-primary">Generate Secure Share Link</button>
+          <div id="shareResultBox" class="d-none">
+            <label class="form-label small fw-semibold">Generated Share URL</label>
+            <div class="input-group">
+              <input type="text" id="shareGeneratedUrl" class="form-control cv-input mono small" readonly />
+              <button class="btn btn-cv-glass" type="button" onclick="copyShareUrl()">Copy</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Duplicate File Pre-Upload Warning Modal -->
+<div class="modal fade" id="duplicateWarnModal" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2" style="border-color: rgba(245,158,11,0.5);">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold text-warning"><i class="bi bi-exclamation-triangle-fill me-2"></i>Duplicate File(s) Detected</h5>
+      </div>
+      <div class="modal-body">
+        <p class="small mb-2">The following file(s) already exist in your S3 vault (matched by SHA-256 hash). Uploading them again will waste <strong id="dupWarnBytes" class="text-warning">0 B</strong> of storage:</p>
+        <div id="dupWarnList" class="d-grid gap-2 mb-3" style="max-height: 200px; overflow-y: auto;"></div>
+      </div>
+      <div class="modal-footer border-0 d-flex justify-content-between flex-wrap gap-2">
+        <button type="button" class="btn btn-cv-glass" id="btnDupUploadAnyway">Upload Anyway (Keep Copy)</button>
+        <button type="button" class="btn btn-cv-primary" id="btnDupSkipSave"><i class="bi bi-shield-check me-1"></i>Skip Duplicates (Save Storage)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Set Automatic File Expiry Modal -->
+<div class="modal fade" id="expiryModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold"><i class="bi bi-hourglass-split text-warning me-2"></i>Automatic File Expiry</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="expiryUpdateForm">
+        <div class="modal-body d-grid gap-3">
+          <input type="hidden" id="expiryFileIdInput" />
+          <div class="small text-muted-cv">Temporary file: <strong id="expiryFileNameLabel"></strong></div>
+          <div>
+            <label class="form-label small fw-semibold">Expire After Duration</label>
+            <select id="expiryHoursSelect" class="form-select cv-input">
+              <option value="1">1 Hour</option>
+              <option value="6">6 Hours</option>
+              <option value="24" selected>24 Hours</option>
+              <option value="168">7 Days</option>
+              <option value="720">30 Days</option>
+              <option value="custom">Custom Date &amp; Time</option>
+            </select>
+          </div>
+          <div id="expiryCustomWrap" class="d-none">
+            <label class="form-label small fw-semibold">Custom Expiry Date &amp; Time</label>
+            <input type="datetime-local" id="expiryCustomDatetime" class="form-control cv-input" />
+          </div>
+          <div class="small text-muted-cv">Once expired, CloudVault automatically purges the object from Amazon S3 and updates your quota.</div>
+        </div>
+        <div class="modal-footer border-0 d-flex justify-content-between">
+          <button type="button" class="btn btn-cv-glass text-danger" onclick="clearFileExpiry()">Remove Expiry</button>
+          <button type="submit" class="btn btn-cv-primary">Save Expiry</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Storage Plans, Smart UPI & Razorpay Checkout Modal -->
+<div class="modal fade" id="storageUpgradeModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <div>
+          <h5 class="modal-title fw-bold"><i class="bi bi-wallet2 text-info me-2"></i>CloudVault Storage Plans &amp; UPI Checkout</h5>
+          <div class="small text-muted-cv">Official Razorpay Gateway · Google Pay · PhonePe · Paytm · BHIM UPI · Cards · NetBanking</div>
+        </div>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body d-grid gap-3">
+        <div id="checkoutStatusBanner" class="d-none alert py-2 px-3 rounded-3 small fw-semibold mb-0" role="alert"></div>
+
+        <!-- Payment Method & Smart UPI Selection -->
+        <div class="p-3 rounded-4 d-flex flex-wrap align-items-center justify-content-between gap-3" style="background: rgba(6,182,212,0.08); border: 1px solid var(--border-glass);">
+          <div>
+            <div class="small fw-bold mb-1"><i class="bi bi-shield-lock-fill text-success me-1"></i>Preferred Payment Method (<span id="checkoutGatewayMode" class="mono text-info">Razorpay</span>)</div>
+            <div class="small text-muted-cv">Opens official gateway checkout / UPI Intent. CloudVault never collects UPI PINs.</div>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <select id="upgradePaymentMethod" class="form-select form-select-sm cv-input" style="width: 170px;" onchange="onCheckoutMethodChange()">
+              <option value="upi" selected>UPI (Intent / QR / Apps)</option>
+              <option value="card">Debit / Credit Card</option>
+              <option value="netbanking">Net Banking</option>
+            </select>
+            <select id="upgradeUpiApp" class="form-select form-select-sm cv-input" style="width: 165px;">
+              <option value="Google Pay">Google Pay (UPI)</option>
+              <option value="PhonePe">PhonePe (UPI)</option>
+              <option value="Paytm">Paytm (UPI)</option>
+              <option value="BHIM UPI">BHIM UPI</option>
+              <option value="UPI QR">UPI QR Scan</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Tiered Plans (FREE 256 GB, PREMIUM 512 GB, PRO 1 TB, BUSINESS 2 TB) -->
+        <div>
+          <h6 class="fw-bold small text-uppercase text-muted-cv mb-2">Configurable Storage Plans (INR)</h6>
+          <div class="row g-3" id="storagePlanCards"></div>
+        </div>
+
+        <!-- Custom Extra Storage GB Add-on -->
+        <form id="storageUpgradeForm" class="p-3 rounded-4 d-grid gap-3" style="background: rgba(148,163,184,0.08); border: 1px solid var(--border-glass);">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="fw-bold mb-0"><i class="bi bi-sliders me-1 text-info"></i>Or Pay for Custom Extra GBs</h6>
+            <div class="d-flex flex-wrap gap-1" id="storagePresetPacks"></div>
+          </div>
+          <div class="row g-3 align-items-end">
+            <div class="col-sm-4">
+              <label class="form-label small fw-semibold">Custom Extra Storage (GB)</label>
+              <input type="number" id="upgradeCustomGb" class="form-control cv-input fw-bold" min="1" max="10000" value="100" required oninput="recalcUpgradePrice()" />
+            </div>
+            <div class="col-sm-4">
+              <div class="small text-muted-cv">Rate (<span id="upgradeRateLabel">INR 0.99/GB</span>)</div>
+              <div class="fs-3 fw-bold gradient-text" id="upgradePriceTotal">₹99.00 (INR)</div>
+            </div>
+            <div class="col-sm-4">
+              <button type="submit" class="btn btn-cv-primary w-100 py-2.5 fw-bold" id="btnUpgradeSubmit">
+                <i class="bi bi-shield-check me-2"></i>Pay ₹99.00 with Razorpay
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- Transaction History & Failure Recovery -->
+        <div>
+          <h6 class="fw-bold small text-uppercase text-muted-cv mb-2">Your Payment Transactions &amp; Status Recovery</h6>
+          <div class="table-responsive">
+            <table class="table cv-table align-middle small">
+              <thead><tr><th>TXN ID</th><th>Plan / Add-on</th><th>Amount</th><th>Method</th><th>Status</th><th>Date</th><th class="text-end">Recovery</th></tr></thead>
+              <tbody id="storageOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Razorpay Sandbox Gateway Simulator Modal (Active when RAZORPAY_KEY_ID is not yet configured in .env) -->
+<div class="modal fade" id="razorpaySandboxModal" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-card p-2" style="border-color: rgba(99,102,241,0.55);">
+      <div class="modal-header border-0">
+        <div>
+          <span class="cv-badge cv-badge-amber mb-1"><i class="bi bi-shield-check"></i> Razorpay Sandbox Gateway</span>
+          <h5 class="modal-title fw-bold" id="sbxMerchantName">CloudVault Storage Technologies</h5>
+        </div>
+        <button type="button" class="btn-close btn-close-adaptive" onclick="completeSandboxPayment('cancelled')"></button>
+      </div>
+      <div class="modal-body d-grid gap-3">
+        <div class="p-3 rounded-4 d-flex justify-content-between align-items-center" style="background: rgba(124,58,237,0.14); border: 1px solid var(--border-accent);">
+          <div>
+            <div class="small text-muted-cv" id="sbxPlanTitle">Premium 512 GB</div>
+            <div class="mono text-muted-cv" style="font-size:0.72rem;" id="sbxOrderId">order_...</div>
+          </div>
+          <div class="fs-3 fw-bold text-info" id="sbxAmountDisplay">INR 199.00</div>
+        </div>
+
+        <div class="small text-muted-cv">
+          Selected Mode: <strong class="text-main" id="sbxMethodSummary">UPI · Google Pay</strong>. Gateway checkout signs an authentic HMAC-SHA256 signature and verifies it on the Flask backend before upgrading S3 storage.
+        </div>
+
+        <div id="sbxUpiIntentBox" class="d-none p-2 rounded-3 small" style="background: rgba(6,182,212,0.12); border: 1px solid rgba(6,182,212,0.35);">
+          <a id="sbxUpiIntentLink" href="#" class="btn btn-cv-glass btn-sm w-100"><i class="bi bi-phone-vibrate me-1"></i>Open Installed UPI App (Official Intent)</a>
+        </div>
+
+        <div class="d-grid gap-2">
+          <button type="button" class="btn btn-cv-primary py-2 fw-bold" onclick="completeSandboxPayment('success')">
+            <i class="bi bi-check-circle-fill me-2"></i>Complete Authorized Payment (Verify HMAC &amp; Upgrade)
+          </button>
+          <div class="row g-2">
+            <div class="col-6">
+              <button type="button" class="btn btn-cv-glass btn-sm w-100 text-warning" onclick="completeSandboxPayment('pending')">
+                <i class="bi bi-hourglass-split me-1"></i>Simulate Pending
+              </button>
+            </div>
+            <div class="col-6">
+              <button type="button" class="btn btn-cv-glass btn-sm w-100 text-danger" onclick="completeSandboxPayment('failed')">
+                <i class="bi bi-x-octagon me-1"></i>Simulate Bank Failure
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer border-0 justify-content-between">
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="completeSandboxPayment('cancelled')">Cancel Checkout</button>
+        <span class="small text-muted-cv">No UPI PIN collected</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Notifications Modal -->
+<div class="modal fade" id="notificationsModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content glass-card p-2">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold"><i class="bi bi-bell-fill text-info me-2"></i>Notifications &amp; Alerts</h5>
+        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body d-grid gap-2" id="notificationsModalBody"></div>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="markAllNotificationsRead()">Mark All as Read</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.INITIAL_VIEW = "{{ initial_view }}";
+</script>
+<script src="{{ url_for('static', filename='js/cloudvault.js') }}?v={{ asset_version }}"></script>
+{% endblock %}

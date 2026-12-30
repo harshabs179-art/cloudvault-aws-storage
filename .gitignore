@@ -1,0 +1,25 @@
+# Secrets & environment config (NEVER commit .env to GitHub)
+.env
+.env.*
+!.env.example
+
+# Local SQLite database, OTP sandbox log, backups & secret key
+instance/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Local S3 object vault
+storage_vault/
+
+# Python & IDE caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+.vercel/
+.DS_Store
+Thumbs.db

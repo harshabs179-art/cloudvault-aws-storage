@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Shared File – CloudVault{% endblock %}
+{% block body %}
+<div class="container py-5 min-vh-100 d-flex align-items-center justify-content-center">
+  <div class="col-md-8 col-lg-6">
+    <div class="glass-card p-4 p-md-5 text-center">
+      <div class="d-flex justify-content-center align-items-center gap-2 mb-4">
+        <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
+        <span class="fw-bold fs-4">Cloud<span class="gradient-text">Vault</span></span>
+      </div>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for cat, msg in messages %}
+            <div class="alert alert-{{ 'danger' if cat == 'error' else 'info' }} py-2 px-3 rounded-3 small">{{ msg }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      {% if error %}
+        <div class="file-type-pill cat-pdf mx-auto mb-3"><i class="bi bi-shield-exclamation"></i></div>
+        <h4 class="fw-bold mb-2">Link Unavailable</h4>
+        <p class="text-muted-cv mb-4">{{ error }}</p>
+        <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass">Go to CloudVault Home</a>
+      {% elif share.has_password and not unlocked %}
+        <span class="cv-badge cv-badge-amber mb-3"><i class="bi bi-lock-fill"></i> Password-Protected Share</span>
+        <h4 class="fw-bold mb-2 text-break">{{ file.file_name }}</h4>
+        <p class="text-muted-cv small mb-4">Enter the share password provided by the file owner to unlock access.</p>
+        <form method="post" class="d-grid gap-3 text-start">
+          <input type="password" name="share_password" class="form-control cv-input" placeholder="Enter share password" required autofocus />
+          <button type="submit" class="btn btn-cv-primary">Unlock File</button>
+        </form>
+      {% else %}
+        <span class="cv-badge cv-badge-cyan mb-3"><i class="bi bi-link-45deg"></i> Secure Pre-Signed S3 Share ({{ share.permission|upper }})</span>
+        <h3 class="fw-bold mb-2 text-break">{{ file.file_name }}</h3>
+        <p class="text-muted-cv small mb-4">
+          Size: <strong>{{ file.size_fmt }}</strong> • Encryption: <strong class="mono">{{ file.encryption_algo }}</strong> • Downloads: <strong>{{ share.download_count }}</strong>
+        </p>
+        <div class="d-flex justify-content-center gap-2 flex-wrap">
+          <a href="{{ url_for('public_share_download', token=share.token, inline=1) }}" target="_blank" class="btn btn-cv-glass btn-lg px-4">
+            <i class="bi bi-eye-fill me-2"></i>View File
+          </a>
+          {% if share.permission != 'view' %}
+          <a href="{{ url_for('public_share_download', token=share.token) }}" class="btn btn-cv-primary btn-lg px-4">
+            <i class="bi bi-cloud-arrow-down-fill me-2"></i>Download via Pre-Signed URL
+          </a>
+          {% endif %}
+        </div>
+        <div class="small text-muted-cv mt-3">Expires {{ share.expires_at|fmt_time }}</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

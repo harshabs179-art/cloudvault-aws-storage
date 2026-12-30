@@ -1,0 +1,436 @@
+{% extends "base.html" %}
+{% block title %}CloudVault AI – Intelligent Cloud & Document Assistant{% endblock %}
+
+{% block body %}
+<div class="min-vh-100 d-flex flex-column">
+  <!-- Top Navigation -->
+  <header class="cv-topbar px-3 px-md-4 d-flex align-items-center justify-content-between gap-3 flex-wrap">
+    <div class="d-flex align-items-center gap-3">
+      <a href="{{ url_for('dashboard_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+        <span class="brand-mark"><i class="bi bi-stars fs-5"></i></span>
+        <div>
+          <div class="fw-bold fs-5 lh-1" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault AI</span></div>
+          <div class="mono text-muted-cv" style="font-size: 0.65rem;">RAG · CLOUD CHAT · S3 STORAGE ADVISOR</div>
+        </div>
+      </a>
+      <span class="cv-badge {{ 'cv-badge-emerald' if ai_external_enabled else 'cv-badge-cyan' }} d-none d-sm-inline-flex">
+        <i class="bi bi-cpu-fill"></i> {{ 'External LLM + Local RAG' if ai_external_enabled else 'Hybrid Vector RAG Engine' }}
+      </span>
+    </div>
+
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <a href="{{ url_for('dashboard_page') }}" class="btn btn-cv-glass btn-sm">
+        <i class="bi bi-grid-1x2-fill me-1"></i>Drive Dashboard
+      </a>
+      {% if stats.user.is_admin %}
+      <a href="{{ url_for('admin_dashboard_page') }}" class="btn btn-cv-glass btn-sm" style="border-color: rgba(245, 158, 11, 0.45);">
+        <i class="bi bi-shield-lock-fill text-warning me-1"></i>Admin
+      </a>
+      {% endif %}
+      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" title="Toggle Theme">
+        <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+      </button>
+      <a href="{{ url_for('logout') }}" class="btn btn-cv-glass btn-sm text-danger">
+        <i class="bi bi-box-arrow-right"></i>
+      </a>
+    </div>
+  </header>
+
+  <!-- Main Futuristic AI Workspace -->
+  <main class="container-fluid px-3 px-md-4 py-4 flex-grow-1" style="max-width: 1460px;">
+    <div class="row g-4">
+      <!-- Left Column: Mode Switcher, Live Storage Card & S3 Document Picker -->
+      <div class="col-lg-4 col-xl-3 d-flex flex-column gap-3">
+        <!-- Live S3 Storage Card -->
+        <div class="glass-card p-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-bold text-uppercase" style="letter-spacing: 0.04em;"><i class="bi bi-hdd-stack-fill text-info me-1"></i>Your S3 Quota</span>
+            <span class="cv-badge cv-badge-purple" id="aiQuotaBadge">{{ stats.user.quota_fmt }}</span>
+          </div>
+          <div class="d-flex justify-content-between small mb-1">
+            <span class="text-muted-cv">Used: <strong id="aiUsedText" style="color:var(--text-main);">{{ stats.user.used_fmt }}</strong></span>
+            <span class="text-info fw-semibold" id="aiAvailText">{{ stats.user.available_fmt }} free</span>
+          </div>
+          <div class="progress mb-2" style="height: 6px; background: rgba(148,163,184,0.18);">
+            <div class="progress-bar" id="aiQuotaBar" style="width: {{ stats.user.quota_pct }}%; background: var(--grad-primary);"></div>
+          </div>
+          <div class="d-flex justify-content-between text-muted-cv" style="font-size: 0.72rem;">
+            <span id="aiFileCountText">{{ stats.total_files }} active files</span>
+            <span>{{ stats.user.quota_pct }}% used</span>
+          </div>
+        </div>
+
+        <!-- Document Picker + Direct Upload -->
+        <div class="glass-card p-3 flex-grow-1 d-flex flex-column">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold mb-0"><i class="bi bi-file-earmark-pdf-fill text-danger me-2"></i>Your S3 Documents</h6>
+            <button type="button" class="btn btn-cv-glass btn-sm py-1 px-2" onclick="loadAiWorkspaceData()" title="Refresh Documents">
+              <i class="bi bi-arrow-clockwise"></i>
+            </button>
+          </div>
+          <p class="small text-muted-cv mb-2">Check files for RAG Q&amp;A / Document Tools, or attach a new file below (max {{ ai_max_attachment_mb }} MB).</p>
+
+          <div class="d-flex gap-2 mb-3">
+            <label class="btn btn-cv-primary btn-sm flex-grow-1 text-center mb-0">
+              <i class="bi bi-paperclip me-1"></i>Attach File to S3
+              <input type="file" id="aiDirectUploadInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log,.xml,.yaml,.yml" />
+            </label>
+            <button type="button" class="btn btn-cv-glass btn-sm text-nowrap" onclick="toggleSelectAllAiDocs()">Toggle All</button>
+          </div>
+
+          <div id="aiPageDocPicker" class="d-grid gap-2 overflow-y-auto" style="max-height: 360px; overflow-x: hidden;">
+            <div class="small text-muted-cv">Loading your private S3 documents...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: AI Modes, Document Tools, Suggestions & Conversational Chat -->
+      <div class="col-lg-8 col-xl-9">
+        <div class="glass-card p-3 p-md-4 d-flex flex-column" style="min-height: 680px;">
+          <!-- Header & Mode Selector -->
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom" style="border-color: var(--border-glass) !important;">
+            <div class="d-flex flex-wrap gap-2" id="aiModeBar">
+              <button type="button" class="cv-ai-mode-pill active" data-mode="auto" onclick="setAiMode('auto')">
+                <i class="bi bi-magic me-1"></i>Smart Auto
+              </button>
+              <button type="button" class="cv-ai-mode-pill" data-mode="chat" onclick="setAiMode('chat')">
+                <i class="bi bi-chat-dots-fill me-1"></i>Cloud &amp; AWS Chat
+              </button>
+              <button type="button" class="cv-ai-mode-pill" data-mode="pdf" onclick="setAiMode('pdf')">
+                <i class="bi bi-file-earmark-richtext-fill me-1"></i>PDF RAG Q&amp;A
+              </button>
+              <button type="button" class="cv-ai-mode-pill" data-mode="storage" onclick="setAiMode('storage')">
+                <i class="bi bi-database-fill-gear me-1"></i>Storage Advisor
+              </button>
+            </div>
+
+            <button type="button" class="btn btn-cv-glass btn-sm text-nowrap" onclick="clearAiWorkspaceHistory()">
+              <i class="bi bi-trash3 me-1"></i>Clear History
+            </button>
+          </div>
+
+          <!-- AI Document Tools Toolbar -->
+          <div class="p-2 p-md-3 rounded-4 mb-3" style="background: rgba(124, 58, 237, 0.09); border: 1px solid var(--border-glass);">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+              <span class="small fw-bold text-info"><i class="bi bi-tools me-1"></i>AI Document Tools</span>
+              <div class="d-flex align-items-center gap-2">
+                <label class="small text-muted-cv mb-0" for="aiTranslateLang">Translate to:</label>
+                <select id="aiTranslateLang" class="form-select form-select-sm cv-input py-1" style="width: 120px;">
+                  <option value="Spanish">Spanish</option>
+                  <option value="French">French</option>
+                  <option value="German">German</option>
+                  <option value="Hindi">Hindi</option>
+                  <option value="Japanese">Japanese</option>
+                </select>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiDocTool('summarize')"><i class="bi bi-card-text me-1 text-info"></i>PDF Summarizer</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiDocTool('notes')"><i class="bi bi-journal-richtext me-1 text-primary"></i>Notes Generator</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiDocTool('quiz')"><i class="bi bi-patch-question-fill me-1 text-warning"></i>Quiz &amp; Q&amp;A Generator</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiDocTool('important_sections')"><i class="bi bi-bookmark-star-fill me-1 text-success"></i>Key Sections &amp; Topics</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiDocTool('translate')"><i class="bi bi-translate me-1 text-info"></i>Translate Document</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="promptSmartDocSearch()"><i class="bi bi-search me-1 text-purple"></i>Smart Doc Search</button>
+              <button type="button" class="btn btn-cv-glass btn-sm" onclick="runAiCategorization()"><i class="bi bi-tags-fill me-1 text-warning"></i>Auto-Categorize &amp; Duplicates</button>
+            </div>
+          </div>
+
+          <!-- Suggested Prompts -->
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <button type="button" class="cv-ai-chip" onclick="sendAiWorkspacePrompt('Explain how AWS S3 pre-signed URLs and versioning work.')">Explain AWS S3 &amp; versioning</button>
+            <button type="button" class="cv-ai-chip" onclick="sendAiWorkspacePrompt('How much storage have I used and how much is remaining?')">How much storage used?</button>
+            <button type="button" class="cv-ai-chip" onclick="sendAiWorkspacePrompt('Which files are largest in my bucket?')">Which files are largest?</button>
+            <button type="button" class="cv-ai-chip" onclick="sendAiWorkspacePrompt('How can I organize my files better?')">Organize my files</button>
+            <button type="button" class="cv-ai-chip" onclick="sendAiWorkspacePrompt('Summarize this document and list key takeaways.')">Summarize PDF</button>
+          </div>
+
+          <!-- Conversation History Feed -->
+          <div id="aiPageChatFeed" class="flex-grow-1 p-3 rounded-4 mb-3 d-grid gap-3 overflow-y-auto" style="background: rgba(2, 6, 23, 0.35); border: 1px solid var(--border-glass); max-height: 410px; align-content: start;">
+            <div class="small text-muted-cv text-center my-auto py-5">
+              Welcome to <strong>CloudVault AI</strong>! Ask cloud computing questions, query your live 256 GB storage metrics, or analyze your uploaded PDFs.
+            </div>
+          </div>
+
+          <!-- Message Composer + File Attachment -->
+          <form id="aiPageComposerForm" class="d-flex flex-column gap-2">
+            <div id="aiPageAttachBadge" class="d-none px-3 py-1 rounded-3 small d-flex align-items-center justify-content-between" style="background: rgba(6,182,212,0.16); border: 1px solid rgba(6,182,212,0.35);">
+              <span class="text-truncate" id="aiPageAttachName"></span>
+              <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearPageAttachment()"><i class="bi bi-x-circle-fill"></i></button>
+            </div>
+            <div class="d-flex gap-2 align-items-center">
+              <label class="btn btn-cv-glass px-3 mb-0 text-nowrap" title="Attach file & send with prompt">
+                <i class="bi bi-paperclip"></i>
+                <input type="file" id="aiPageAttachInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log,.xml,.yaml,.yml" />
+              </label>
+              <input type="text" id="aiPagePromptInput" class="form-control cv-input" placeholder="Ask CloudVault AI about AWS S3, your live storage, or uploaded PDFs..." required />
+              <button type="submit" class="btn btn-cv-primary px-4 text-nowrap" id="aiPageSubmitBtn">
+                <i class="bi bi-send-fill me-1"></i>Send
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let _aiMode = 'auto';
+  let _aiDocs = [];
+
+  function setAiMode(mode) {
+    _aiMode = mode;
+    document.querySelectorAll('#aiModeBar .cv-ai-mode-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+  }
+
+  function getSelectedDocIds() {
+    return Array.from(document.querySelectorAll('.ai-page-doc-check:checked')).map((el) => el.value);
+  }
+
+  function toggleSelectAllAiDocs() {
+    const checks = Array.from(document.querySelectorAll('.ai-page-doc-check'));
+    if (!checks.length) return;
+    const anyUnchecked = checks.some((c) => !c.checked);
+    checks.forEach((c) => { c.checked = anyUnchecked; });
+  }
+
+  function clearPageAttachment() {
+    const inp = document.getElementById('aiPageAttachInput');
+    const badge = document.getElementById('aiPageAttachBadge');
+    if (inp) inp.value = '';
+    if (badge) badge.classList.add('d-none');
+  }
+
+  function renderWorkspaceHistory(history, showLoading = false) {
+    const box = document.getElementById('aiPageChatFeed');
+    if (!box) return;
+    if ((!history || !history.length) && !showLoading) {
+      box.innerHTML = `<div class="small text-muted-cv text-center my-auto py-5">Welcome to <strong>CloudVault AI</strong>! Ask cloud computing questions, query your live 256 GB storage metrics, or analyze your uploaded PDFs.</div>`;
+      return;
+    }
+    const items = (history || []).map((m) => {
+      const isUser = m.role === 'user';
+      const atts = (m.attachments && m.attachments.length)
+        ? `<div class="mb-1">${m.attachments.map(a => `<span class="cv-badge cv-badge-cyan me-1"><i class="bi bi-paperclip"></i> ${cvEscapeHtml(a.file_name)}</span>`).join('')}</div>`
+        : '';
+      const sources = (m.sources && m.sources.length)
+        ? `<div class="mt-2 pt-2 border-top small text-muted-cv" style="border-color: var(--border-glass) !important;">Sources: ${m.sources.map(s => `<span class="cv-badge cv-badge-purple me-1">${cvEscapeHtml(s.file_name)} p.${s.page}</span>`).join('')}</div>`
+        : '';
+      const engineBadge = (!isUser && m.engine)
+        ? `<span class="ms-2 text-muted-cv fw-normal" style="font-size:0.68rem;">(${cvEscapeHtml(m.engine)})</span>`
+        : '';
+      return `
+        <div class="p-3 rounded-4 ${isUser ? 'ms-auto' : ''}" style="max-width: 88%; background: ${isUser ? 'rgba(124,58,237,0.28)' : 'rgba(15,23,42,0.74)'}; border: 1px solid var(--border-glass);">
+          <div class="small fw-bold mb-1 ${isUser ? 'text-info' : 'gradient-text'}">${isUser ? 'You' : 'CloudVault AI'}${engineBadge}</div>
+          ${atts}
+          <div class="small">${isUser ? cvEscapeHtml(m.message) : renderAiMarkdown(m.message)}</div>
+          ${sources}
+        </div>`;
+    });
+    if (showLoading) {
+      items.push(`
+        <div class="p-3 rounded-4" style="max-width: 60%; background: rgba(15,23,42,0.74); border: 1px solid var(--border-glass);">
+          <div class="small fw-bold mb-1 gradient-text">CloudVault AI</div>
+          <div class="cv-typing-dots"><span></span><span></span><span></span></div>
+        </div>`);
+    }
+    box.innerHTML = items.join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadAiWorkspaceData() {
+    try {
+      const [filesResp, histResp, storResp] = await Promise.all([
+        fetch('/api/files?view=all&sort=date_desc'),
+        fetch('/api/ai/history'),
+        fetch('/api/ai/storage-insights'),
+      ]);
+      const filesData = await filesResp.json();
+      const histData = await histResp.json();
+      const storData = await storResp.json();
+
+      const docs = (filesData.files || []).filter((f) => ['pdf', 'text'].includes(f.file_category));
+      _aiDocs = docs;
+      const picker = document.getElementById('aiPageDocPicker');
+      if (picker) {
+        if (!docs.length) {
+          picker.innerHTML = `<div class="small text-muted-cv">No PDF or text documents found. Attach one above to begin!</div>`;
+        } else {
+          const prevChecked = new Set(getSelectedDocIds());
+          picker.innerHTML = docs.map((d, idx) => {
+            const checked = prevChecked.size ? prevChecked.has(d.file_id) : idx === 0;
+            return `
+              <label class="p-2 rounded-3 d-flex align-items-center gap-2 cv-ai-doc-item">
+                <input type="checkbox" class="form-check-input flex-shrink-0 ai-page-doc-check" value="${d.file_id}" ${checked ? 'checked' : ''} />
+                <div class="min-w-0 flex-grow-1">
+                  <div class="small fw-semibold text-truncate" title="${cvEscapeHtml(d.file_name)}">${cvEscapeHtml(d.file_name)}</div>
+                  <div class="text-muted-cv text-truncate" style="font-size:0.7rem;">${cvEscapeHtml(d.size_fmt)} · ${cvEscapeHtml(d.file_category.toUpperCase())} · ${cvEscapeHtml(d.ai_category || 'Workspace')}</div>
+                </div>
+              </label>`;
+          }).join('');
+        }
+      }
+
+      if (storData.storage) {
+        const s = storData.storage;
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        setTxt('aiQuotaBadge', s.quota_fmt);
+        setTxt('aiUsedText', s.used_fmt);
+        setTxt('aiAvailText', `${s.available_fmt} free`);
+        setTxt('aiFileCountText', `${s.total_files} active files`);
+        const bar = document.getElementById('aiQuotaBar');
+        if (bar) bar.style.width = `${s.quota_pct}%`;
+      }
+      renderWorkspaceHistory(histData.history || []);
+    } catch (err) {
+      showToast(err.message || 'Failed to load AI workspace', 'error');
+    }
+  }
+
+  async function sendAiWorkspacePrompt(text) {
+    const inp = document.getElementById('aiPagePromptInput');
+    if (!inp) return;
+    inp.value = text;
+    document.getElementById('aiPageComposerForm')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+  }
+
+  async function runAiDocTool(tool, extraQuery = '') {
+    const fileIds = getSelectedDocIds();
+    const attachInput = document.getElementById('aiPageAttachInput');
+    const lang = document.getElementById('aiTranslateLang')?.value || 'Spanish';
+    renderWorkspaceHistory([...(await (await fetch('/api/ai/history')).json()).history || []], true);
+    try {
+      let resp;
+      if (attachInput?.files?.length) {
+        const fd = new FormData();
+        fd.append('tool', tool);
+        fd.append('query', extraQuery);
+        fd.append('target_language', lang);
+        fd.append('file_ids', fileIds.join(','));
+        fd.append('file', attachInput.files[0]);
+        resp = await fetch('/api/ai/tools', { method: 'POST', body: fd });
+      } else {
+        resp = await fetch('/api/ai/tools', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tool, query: extraQuery, file_ids: fileIds, target_language: lang }),
+        });
+      }
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Document tool failed');
+      clearPageAttachment();
+      renderWorkspaceHistory(data.history || []);
+      if (data.attached_file) loadAiWorkspaceData();
+    } catch (err) {
+      showToast(err.message, 'error');
+      loadAiWorkspaceData();
+    }
+  }
+
+  function promptSmartDocSearch() {
+    const q = window.prompt('Enter keywords or phrase to search across all your uploaded PDFs & docs:');
+    if (q && q.trim()) {
+      runAiDocTool('search', q.trim());
+    }
+  }
+
+  async function runAiCategorization() {
+    try {
+      const resp = await fetch('/api/ai/categorize', { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Categorization failed');
+      showToast(`Categorized ${data.categorized_count} file(s); detected ${data.duplicates.length} duplicate group(s).`, 'success');
+      loadAiWorkspaceData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function clearAiWorkspaceHistory() {
+    await fetch('/api/ai/history', { method: 'DELETE' });
+    renderWorkspaceHistory([]);
+    showToast('AI conversation history cleared', 'info');
+  }
+
+  document.getElementById('aiDirectUploadInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('question', `Summarize ${file.name} and extract key points.`);
+    fd.append('mode', 'pdf');
+    fd.append('file', file);
+    showToast(`Uploading ${file.name} to Amazon S3 & indexing for RAG...`, 'info');
+    try {
+      const resp = await fetch('/api/ai/ask', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Upload failed');
+      e.target.value = '';
+      showToast(`Uploaded & analyzed ${file.name}`, 'success');
+      await loadAiWorkspaceData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('aiPageAttachInput')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    const badge = document.getElementById('aiPageAttachBadge');
+    const lbl = document.getElementById('aiPageAttachName');
+    if (f && badge && lbl) {
+      lbl.textContent = `Attached for upload & analysis: ${f.name}`;
+      badge.classList.remove('d-none');
+    }
+  });
+
+  document.getElementById('aiPageComposerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('aiPagePromptInput');
+    const attachInput = document.getElementById('aiPageAttachInput');
+    const btn = document.getElementById('aiPageSubmitBtn');
+    const question = (inp?.value || '').trim();
+    if (!question) return;
+    const fileIds = getSelectedDocIds();
+    const lang = document.getElementById('aiTranslateLang')?.value || 'Spanish';
+
+    if (btn) btn.disabled = true;
+    const currHist = (await (await fetch('/api/ai/history')).json()).history || [];
+    renderWorkspaceHistory([...currHist, { role: 'user', message: question }], true);
+
+    try {
+      let resp;
+      if (attachInput?.files?.length) {
+        const fd = new FormData();
+        fd.append('question', question);
+        fd.append('mode', _aiMode);
+        fd.append('target_language', lang);
+        fd.append('file_ids', fileIds.join(','));
+        fd.append('file', attachInput.files[0]);
+        resp = await fetch('/api/ai/ask', { method: 'POST', body: fd });
+      } else {
+        resp = await fetch('/api/ai/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, mode: _aiMode, file_ids: fileIds, target_language: lang }),
+        });
+      }
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'AI query failed');
+      inp.value = '';
+      clearPageAttachment();
+      renderWorkspaceHistory(data.history || []);
+      if (data.attached_file) loadAiWorkspaceData();
+    } catch (err) {
+      showToast(err.message, 'error');
+      loadAiWorkspaceData();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', loadAiWorkspaceData);
+</script>
+{% endblock %}

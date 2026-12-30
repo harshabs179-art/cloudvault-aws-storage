@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% block title %}{{ 'User Sign In' if mode == 'login' else 'Create User Account' }} – CloudVault{% endblock %}
+{% block body %}
+<div class="container py-4 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex justify-content-between align-items-center py-2">
+    <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+      <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
+      <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></span>
+    </a>
+    <div class="d-flex gap-2 align-items-center">
+      <a href="{{ url_for('admin_login_page') }}" class="btn btn-cv-glass btn-sm" style="border-color: rgba(245, 158, 11, 0.45);">
+        <i class="bi bi-shield-lock text-warning me-1"></i>Admin Login
+      </a>
+      <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
+      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()">
+        <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+      </button>
+    </div>
+  </header>
+
+  <div class="row justify-content-center align-items-center my-4">
+    <div class="col-md-8 col-lg-5">
+      <div class="glass-card p-4 p-md-5">
+        <div class="d-flex gap-2 mb-4 p-1 rounded-4" style="background: rgba(15, 23, 42, 0.45); border: 1px solid var(--border-glass);">
+          <a href="{{ url_for('login_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'login' else 'text-muted-cv' }}">User Login</a>
+          <a href="{{ url_for('register_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'register' else 'text-muted-cv' }}">Register</a>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for cat, msg in messages %}
+              <div class="alert alert-{{ 'danger' if cat == 'error' else ('warning' if cat == 'warning' else ('success' if cat == 'success' else 'info')) }} d-flex align-items-start gap-2 py-2 px-3 rounded-3 small fw-semibold border-0 shadow-sm" role="alert">
+                <i class="bi {{ 'bi-exclamation-octagon-fill' if cat == 'error' else ('bi-exclamation-triangle-fill' if cat == 'warning' else 'bi-info-circle-fill') }} mt-1"></i>
+                <div>{{ msg }}</div>
+              </div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        {% if mode == 'login' %}
+        {% if stage == 'otp' %}
+        <h3 class="fw-bold mb-1">Two-Factor Authentication</h3>
+        <p class="text-muted-cv small mb-4">Enter the 6-digit 2FA OTP sent to <strong class="mono">{{ masked_email }}</strong>.</p>
+        <form method="post" action="{{ url_for('login_page') }}" class="d-grid gap-3 mb-3">
+          <input type="hidden" name="step" value="verify_otp" />
+          <div>
+            <label class="form-label small fw-semibold">6-Digit OTP Code</label>
+            <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-4" maxlength="6" pattern="\d{6}" placeholder="000000" required autofocus />
+          </div>
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">Verify 2FA &amp; Sign In</button>
+        </form>
+        <div class="d-flex gap-2">
+          <form method="post" action="{{ url_for('login_page') }}" class="flex-fill">
+            <input type="hidden" name="step" value="resend" />
+            <button type="submit" class="btn btn-cv-glass btn-sm w-100" id="btnUser2faResend" data-cooldown="{{ cooldown|default(0) }}">Resend OTP</button>
+          </form>
+          <form method="post" action="{{ url_for('login_page') }}">
+            <input type="hidden" name="step" value="cancel" />
+            <button type="submit" class="btn btn-cv-glass btn-sm">Cancel</button>
+          </form>
+        </div>
+        {% else %}
+        <h3 class="fw-bold mb-1">User Sign In</h3>
+        <p class="text-muted-cv small mb-4">Only registered CloudVault emails can sign in. New user? Create an account first.</p>
+
+        <form method="post" action="{{ url_for('login_page') }}" id="userLoginForm" class="d-grid gap-3">
+          <input type="hidden" name="step" value="credentials" />
+          <div>
+            <label class="form-label small fw-semibold">Registered Email Address</label>
+            <input type="email" name="email" id="loginEmailInput" class="form-control cv-input" value="{{ email|default('') }}" placeholder="registered@example.com" autocomplete="email" required />
+            <div id="loginEmailStatus" class="mt-2 {{ '' if unregistered_email else 'd-none' }}">
+              {% if unregistered_email %}
+              <div class="alert alert-warning py-2 px-3 rounded-3 small mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span><i class="bi bi-person-x-fill me-1"></i><strong>{{ email }}</strong> is not registered yet.</span>
+                <a href="{{ url_for('register_page', email=email) }}" class="btn btn-cv-primary btn-sm fw-semibold">Create Account</a>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          <div>
+            <div class="d-flex justify-content-between align-items-center">
+              <label class="form-label small fw-semibold">Password</label>
+              <a href="{{ url_for('forgot_password_page') }}" class="small text-decoration-none gradient-text fw-semibold">Forgot password?</a>
+            </div>
+            <div class="input-group">
+              <input type="password" name="password" id="loginPasswordInput" class="form-control cv-input" placeholder="Enter your password" autocomplete="current-password" required />
+              <button type="button" class="btn btn-cv-glass px-3" onclick="togglePasswordField('loginPasswordInput', this)" title="Show or hide password" aria-label="Toggle password visibility">
+                <i class="bi bi-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="remember_me" id="rememberMeCheck" />
+            <label class="form-check-label small text-muted-cv" for="rememberMeCheck">Remember me for 14 days</label>
+          </div>
+          <button type="submit" id="btnLoginSubmit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-box-arrow-in-right me-2"></i>Sign In to My Drive
+          </button>
+          <a href="{{ url_for('register_page') }}" id="btnCreateAnotherAccount" class="btn btn-cv-glass py-2 fw-semibold text-center">
+            <i class="bi bi-person-plus-fill me-2 text-info"></i>Create Another Account
+          </a>
+        </form>
+        {% endif %}
+
+        <div class="text-center mt-4 pt-3 border-top" style="border-color: var(--border-glass) !important;">
+          <a href="{{ url_for('admin_login_page') }}" class="small text-decoration-none text-muted-cv">
+            <i class="bi bi-shield-lock me-1 text-warning"></i>System Administrator? <span class="gradient-text fw-semibold">Go to Admin Login</span>
+          </a>
+        </div>
+
+        {% else %}
+        <h3 class="fw-bold mb-1">Create CloudVault Account</h3>
+        <p class="text-muted-cv small mb-4">Link your email &amp; mobile number for Amazon SES/SNS OTP security.</p>
+
+        <form method="post" action="{{ url_for('register_page') }}" id="registerForm" class="d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Full Name</label>
+            <input type="text" name="full_name" class="form-control cv-input" value="{{ full_name|default('') }}" placeholder="Aarav Sharma" required minlength="2" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Email Address</label>
+            <input type="email" name="email" class="form-control cv-input" value="{{ email|default('') }}" placeholder="you@example.com" required />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Mobile Number</label>
+            <input type="tel" name="phone_number" class="form-control cv-input" value="{{ phone_number|default('') }}" placeholder="+919876543210" required />
+            <div class="small text-muted-cv mt-1">Used for SMS OTP verification &amp; password recovery via Amazon SNS.</div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Password</label>
+            <div class="input-group">
+              <input type="password" name="password" id="regPassword" class="form-control cv-input" placeholder="Minimum 8 characters" required minlength="8" />
+              <button type="button" class="btn btn-cv-glass px-3" onclick="togglePasswordField('regPassword', this)" title="Show or hide password"><i class="bi bi-eye"></i></button>
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Confirm Password</label>
+            <div class="input-group">
+              <input type="password" name="confirm_password" id="regConfirmPassword" class="form-control cv-input" placeholder="Re-enter password" required minlength="8" />
+              <button type="button" class="btn btn-cv-glass px-3" onclick="togglePasswordField('regConfirmPassword', this)" title="Show or hide password"><i class="bi bi-eye"></i></button>
+            </div>
+            <div id="pwMatchHint" class="small mt-1"></div>
+          </div>
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-person-plus-fill me-2"></i>Create Secure Account
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <footer class="text-center small text-muted-cv py-2">
+    Protected by PBKDF2-HMAC-SHA256, Amazon SES/SNS OTP &amp; S3 Private Prefix Isolation
+  </footer>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function togglePasswordField(inputId, btn) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    const isHidden = inp.type === 'password';
+    inp.type = isHidden ? 'text' : 'password';
+    const icon = btn?.querySelector('i');
+    if (icon) icon.className = isHidden ? 'bi bi-eye-slash' : 'bi bi-eye';
+  }
+
+  const pw = document.getElementById('regPassword');
+  const cpw = document.getElementById('regConfirmPassword');
+  const hint = document.getElementById('pwMatchHint');
+  if (pw && cpw && hint) {
+    const checkMatch = () => {
+      if (!cpw.value) { hint.textContent = ''; return; }
+      if (pw.value === cpw.value) {
+        hint.textContent = 'Passwords match';
+        hint.className = 'small mt-1 text-success';
+      } else {
+        hint.textContent = 'Passwords do not match';
+        hint.className = 'small mt-1 text-danger';
+      }
+    };
+    pw.addEventListener('input', checkMatch);
+    cpw.addEventListener('input', checkMatch);
+  }
+
+  // Enforce registered-email-only check on User Login page + quick "Create Account" redirect
+  const loginForm = document.getElementById('userLoginForm');
+  const loginEmailInp = document.getElementById('loginEmailInput');
+  const loginStatusEl = document.getElementById('loginEmailStatus');
+  const createBtn = document.getElementById('btnCreateAnotherAccount');
+  let loginEmailCheck = { email: '', registered: null, is_admin: false };
+
+  function escapeAuthHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  let _emailCheckTimer = null;
+  function suggestEmailTypo(clean) {
+    const [local, dom] = clean.split('@');
+    if (!local || !dom) return null;
+    const fixes = {
+      'gamil.com': 'gmail.com',
+      'gmial.com': 'gmail.com',
+      'gmaill.com': 'gmail.com',
+      'gmail.co': 'gmail.com',
+      'yaho.com': 'yahoo.com',
+      'outlok.com': 'outlook.com',
+    };
+    return fixes[dom] ? `${local}@${fixes[dom]}` : null;
+  }
+
+  async function checkRegisteredEmail(emailVal) {
+    const clean = String(emailVal || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      loginEmailCheck = { email: clean, registered: null, is_admin: false };
+      if (loginStatusEl) loginStatusEl.classList.add('d-none');
+      return loginEmailCheck;
+    }
+    try {
+      const res = await fetch('/api/auth/check-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: clean }),
+      });
+      const data = await res.json();
+      loginEmailCheck = { email: clean, registered: Boolean(data.registered), is_admin: Boolean(data.is_admin) };
+      if (createBtn) {
+        createBtn.href = `/register?email=${encodeURIComponent(clean)}`;
+      }
+      if (loginStatusEl) {
+        loginStatusEl.classList.remove('d-none');
+        if (!data.valid) {
+          loginStatusEl.innerHTML = `<div class="small text-warning"><i class="bi bi-exclamation-circle me-1"></i>Enter a valid email address.</div>`;
+        } else if (!data.registered) {
+          const suggestion = suggestEmailTypo(clean);
+          const fixBtn = suggestion
+            ? `<button type="button" class="btn btn-cv-glass btn-sm fw-semibold" onclick="document.getElementById('loginEmailInput').value='${escapeAuthHtml(suggestion)}'; checkRegisteredEmail('${escapeAuthHtml(suggestion)}');">Use ${escapeAuthHtml(suggestion)}</button>`
+            : '';
+          loginStatusEl.innerHTML = `
+            <div class="alert alert-warning py-2 px-3 rounded-3 small mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <span><i class="bi bi-person-x-fill me-1"></i><strong>${escapeAuthHtml(clean)}</strong> is not registered. Only registered emails can sign in.</span>
+              <div class="d-flex flex-wrap gap-1">${fixBtn}<a href="/register?email=${encodeURIComponent(clean)}" class="btn btn-cv-primary btn-sm fw-semibold">Create Account</a></div>
+            </div>`;
+        } else if (data.is_admin) {
+          loginStatusEl.innerHTML = `
+            <div class="alert alert-info py-2 px-3 rounded-3 small mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <span><i class="bi bi-shield-lock-fill me-1"></i>Administrator account detected. Sign in via Admin Login.</span>
+              <a href="/admin/login" class="btn btn-cv-glass btn-sm fw-semibold">Go to Admin Login</a>
+            </div>`;
+        } else if (data.dual_portal) {
+          loginStatusEl.innerHTML = `<div class="small text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Registered CloudVault account verified (User Drive mode; <a href="/admin/login" class="text-info text-decoration-underline">Admin Login</a> also enabled).</div>`;
+        } else {
+          loginStatusEl.innerHTML = `<div class="small text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Registered CloudVault account verified.</div>`;
+        }
+      }
+    } catch (err) {
+      // Fall back cleanly to server validation if offline/error
+    }
+    return loginEmailCheck;
+  }
+
+  if (loginEmailInp) {
+    loginEmailInp.addEventListener('blur', () => checkRegisteredEmail(loginEmailInp.value));
+    loginEmailInp.addEventListener('input', () => {
+      clearTimeout(_emailCheckTimer);
+      loginEmailCheck.registered = null;
+      if (loginStatusEl && !loginEmailInp.value.trim()) loginStatusEl.classList.add('d-none');
+      _emailCheckTimer = setTimeout(() => {
+        if (loginEmailInp.value.includes('@') && loginEmailInp.value.includes('.')) {
+          checkRegisteredEmail(loginEmailInp.value);
+        }
+      }, 350);
+    });
+    if (loginEmailInp.value && loginEmailInp.value.includes('@')) {
+      checkRegisteredEmail(loginEmailInp.value);
+    }
+  }
+</script>
+{% endblock %}

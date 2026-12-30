@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Verify Email &amp; Mobile – CloudVault{% endblock %}
+{% block body %}
+<div class="container py-4 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex justify-content-between align-items-center py-2">
+    <a href="{{ url_for('dashboard_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+      <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
+      <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></span>
+    </a>
+    <a href="{{ url_for('dashboard_page') }}" class="btn btn-cv-primary btn-sm">
+      Go to Dashboard <i class="bi bi-arrow-right ms-1"></i>
+    </a>
+  </header>
+
+  <div class="row justify-content-center my-4">
+    <div class="col-lg-9">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for cat, msg in messages %}
+            <div class="alert alert-{{ 'danger' if cat == 'error' else ('warning' if cat == 'warning' else ('success' if cat == 'success' else 'info')) }} py-2 px-3 rounded-3 small">
+              {{ msg }}
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <div class="text-center mb-4">
+        <span class="cv-badge cv-badge-cyan mb-2"><i class="bi bi-shield-check"></i> Contact Verification</span>
+        <h3 class="fw-bold">Verify Your Email &amp; Mobile Number</h3>
+        <p class="text-muted-cv small">Both contact details are linked to your CloudVault account for Amazon SES &amp; SNS security alerts and password recovery.</p>
+        {% if sandbox_mode %}
+        <div class="alert alert-warning d-inline-block text-start py-2 px-3 rounded-3 small mt-1">
+          <i class="bi bi-terminal me-1"></i><strong>Sandbox Mode Active:</strong> Real SMS/Email keys are not configured in <code>.env</code> yet, so 6-digit OTPs are logged locally in <code>instance/otp_sandbox.log</code>. Set <code>NOTIFY_MODE=aws</code> (Amazon SNS/SES) or <code>twilio</code>/<code>fast2sms</code>/<code>smtp</code> in <code>.env</code> for live delivery to your phone.
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="row g-4">
+        <!-- Email Verification (Amazon SES) -->
+        <div class="col-md-6">
+          <div class="glass-card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="fw-bold mb-0"><i class="bi bi-envelope-check-fill text-info me-2"></i>Email (Amazon SES)</h5>
+              {% if user.email_verified %}
+                <span class="cv-badge cv-badge-green"><i class="bi bi-check-circle-fill"></i> Verified</span>
+              {% else %}
+                <span class="cv-badge cv-badge-amber">Unverified</span>
+              {% endif %}
+            </div>
+            <div class="small text-muted-cv mb-3">Linked Email: <strong class="mono">{{ masked_email }}</strong></div>
+
+            {% if not user.email_verified %}
+            <form method="post" action="{{ url_for('verify_contact_page') }}" class="d-grid gap-2 mb-3">
+              <input type="hidden" name="action" value="verify_email" />
+              <label class="form-label small fw-semibold mb-0">Enter 6-Digit Email OTP (expires in 5 mins)</label>
+              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" placeholder="000000" required />
+              <button type="submit" class="btn btn-cv-primary">Verify Email OTP</button>
+            </form>
+            <form method="post" action="{{ url_for('verify_contact_page') }}">
+              <input type="hidden" name="action" value="send_email" />
+              <button type="submit" class="btn btn-cv-glass btn-sm w-100" id="btnResendEmail" data-cooldown="{{ email_cooldown }}">
+                Send / Resend Email OTP
+              </button>
+            </form>
+            {% else %}
+            <p class="small text-success mb-0">Your email address is verified and active for Amazon SES notifications.</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <!-- Phone Verification (Amazon SNS) -->
+        <div class="col-md-6">
+          <div class="glass-card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="fw-bold mb-0"><i class="bi bi-phone-fill text-purple me-2"></i>Mobile (Amazon SNS)</h5>
+              {% if user.phone_verified %}
+                <span class="cv-badge cv-badge-green"><i class="bi bi-check-circle-fill"></i> Verified</span>
+              {% else %}
+                <span class="cv-badge cv-badge-amber">Unverified</span>
+              {% endif %}
+            </div>
+            <div class="small text-muted-cv mb-3">Linked Mobile: <strong class="mono">{{ masked_phone or 'Not set' }}</strong></div>
+
+            {% if not user.phone_verified and user.phone_number %}
+            <form method="post" action="{{ url_for('verify_contact_page') }}" class="d-grid gap-2 mb-3">
+              <input type="hidden" name="action" value="verify_phone" />
+              <label class="form-label small fw-semibold mb-0">Enter 6-Digit SMS OTP (expires in 5 mins)</label>
+              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" placeholder="000000" required />
+              <button type="submit" class="btn btn-cv-primary">Verify Mobile OTP</button>
+            </form>
+            <form method="post" action="{{ url_for('verify_contact_page') }}">
+              <input type="hidden" name="action" value="send_phone" />
+              <button type="submit" class="btn btn-cv-glass btn-sm w-100" id="btnResendPhone" data-cooldown="{{ phone_cooldown }}">
+                Send / Resend SMS OTP
+              </button>
+            </form>
+            {% elif user.phone_verified %}
+            <p class="small text-success mb-0">Your mobile number is verified and active for Amazon SNS SMS alerts.</p>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function attachCooldown(btnId, defaultLabel) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    let sec = parseInt(btn.dataset.cooldown || '0', 10);
+    if (sec <= 0) return;
+    const tick = () => {
+      if (sec <= 0) {
+        btn.disabled = false;
+        btn.textContent = defaultLabel;
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = `Resend available in ${sec}s`;
+      sec -= 1;
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+  attachCooldown('btnResendEmail', 'Send / Resend Email OTP');
+  attachCooldown('btnResendPhone', 'Send / Resend SMS OTP');
+</script>
+{% endblock %}

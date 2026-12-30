@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}CloudVault – Secure Cloud Storage System using Amazon AWS{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cloudvault.css') }}?v={{ asset_version }}" />
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="{{ 'light-theme' if theme == 'light' else '' }}">
+  <div class="cv-bg-canvas" aria-hidden="true">
+    <div class="cv-cloud-orb orb-1"></div>
+    <div class="cv-cloud-orb orb-2"></div>
+    <div class="cv-cloud-orb orb-3"></div>
+  </div>
+
+  {% block body %}{% endblock %}
+
+  <!-- Global Toast Container -->
+  <div class="toast-container position-fixed bottom-0 start-0 p-3" id="cvToastContainer" style="z-index: 1090;"></div>
+
+  {% if current_user and request.path != '/ai-assistant' %}
+  <!-- Floating CloudVault AI Chatbot Button & Drawer (Authenticated Users) -->
+  <button type="button" class="cv-ai-fab" id="cvAiFab" onclick="toggleFloatingAiDrawer()" aria-label="Open CloudVault AI Assistant">
+    <i class="bi bi-stars fs-5"></i>
+    <span>CloudVault AI</span>
+  </button>
+
+  <div class="cv-ai-drawer d-none" id="cvAiDrawer" role="dialog" aria-label="CloudVault AI Assistant">
+    <div class="p-3 d-flex align-items-center justify-content-between" style="background: linear-gradient(135deg, rgba(109,40,217,0.42), rgba(6,182,212,0.22)); border-bottom: 1px solid var(--border-glass);">
+      <div class="d-flex align-items-center gap-2">
+        <span class="brand-mark" style="width:34px;height:34px;border-radius:10px;"><i class="bi bi-stars"></i></span>
+        <div>
+          <div class="fw-bold small lh-1">CloudVault <span class="gradient-text">AI</span></div>
+          <div class="text-muted-cv" style="font-size: 0.68rem;">Chat · PDF RAG · Live S3 Storage</div>
+        </div>
+      </div>
+      <div class="d-flex align-items-center gap-1">
+        <a href="{{ url_for('ai_assistant_page') }}" class="btn btn-cv-glass btn-sm py-1 px-2" title="Open Full AI Workspace">
+          <i class="bi bi-arrows-fullscreen"></i>
+        </a>
+        <button type="button" class="btn btn-cv-glass btn-sm py-1 px-2" onclick="clearFloatingAiHistory()" title="Clear History">
+          <i class="bi bi-trash3"></i>
+        </button>
+        <button type="button" class="btn btn-cv-glass btn-sm py-1 px-2" onclick="toggleFloatingAiDrawer()" title="Close">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+    </div>
+
+    <div class="px-3 pt-2 pb-1 d-flex flex-wrap gap-1 border-bottom" style="border-color: var(--border-glass) !important;">
+      <button type="button" class="cv-ai-chip" onclick="sendFloatingAiPrompt('How much storage have I used?')">Storage used?</button>
+      <button type="button" class="cv-ai-chip" onclick="sendFloatingAiPrompt('Which files are largest?')">Largest files</button>
+      <button type="button" class="cv-ai-chip" onclick="sendFloatingAiPrompt('Explain AWS S3 pre-signed URLs')">Explain S3</button>
+      <button type="button" class="cv-ai-chip" onclick="sendFloatingAiPrompt('How can I organize my files?')">Organize files</button>
+    </div>
+
+    <div id="cvFloatChatMessages" class="flex-grow-1 p-3 d-grid gap-2 overflow-auto" style="align-content: start;">
+      <div class="small text-muted-cv text-center my-auto py-4">Ask about your S3 storage, AWS concepts, or attach a PDF!</div>
+    </div>
+
+    <form id="cvFloatAiForm" class="p-2 border-top" style="border-color: var(--border-glass) !important; background: rgba(2,6,23,0.28);">
+      <div id="cvFloatAttachBadge" class="d-none mb-1 px-2 py-1 rounded-3 small d-flex align-items-center justify-content-between" style="background: rgba(6,182,212,0.16); border: 1px solid rgba(6,182,212,0.35);">
+        <span class="text-truncate" id="cvFloatAttachName"></span>
+        <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearFloatingAttachment()"><i class="bi bi-x-circle-fill"></i></button>
+      </div>
+      <div class="d-flex align-items-center gap-1">
+        <label class="btn btn-cv-glass btn-sm px-2 mb-0" title="Attach PDF or text file to S3">
+          <i class="bi bi-paperclip"></i>
+          <input type="file" id="cvFloatFileInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log" />
+        </label>
+        <input type="text" id="cvFloatInput" class="form-control form-control-sm cv-input" placeholder="Ask CloudVault AI anything..." required />
+        <button type="submit" class="btn btn-cv-primary btn-sm px-3 text-nowrap" id="cvFloatSendBtn">
+          <i class="bi bi-send-fill"></i>
+        </button>
+      </div>
+    </form>
+  </div>
+  {% elif not current_user and request.path == '/' %}
+  <a href="{{ url_for('ai_assistant_page') }}" class="cv-ai-fab" title="Sign in to launch CloudVault AI Assistant">
+    <i class="bi bi-stars fs-5"></i>
+    <span>Ask CloudVault AI</span>
+  </a>
+  {% endif %}
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    window.CV_THEME = "{{ theme }}";
+    function cvEscapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderAiMarkdown(rawText) {
+      const safe = cvEscapeHtml(rawText || '');
+      const lines = safe.split('\n');
+      let html = '';
+      let inList = false;
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        const fmtInline = (txt) => txt
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*(.+?)\*/g, '<em>$1</em>')
+          .replace(/`([^`]+?)`/g, '<code>$1</code>');
+        if (!line) {
+          if (inList) { html += '</ul>'; inList = false; }
+          continue;
+        }
+        if (line.startsWith('### ') || line.startsWith('#### ')) {
+          if (inList) { html += '</ul>'; inList = false; }
+          const tag = line.startsWith('#### ') ? 'h4' : 'h3';
+          html += `<${tag}>${fmtInline(line.replace(/^#{3,4}\s+/, ''))}</${tag}>`;
+        } else if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+          if (!inList) { html += '<ul>'; inList = true; }
+          html += `<li>${fmtInline(line.replace(/^([-*]|\d+\.)\s+/, ''))}</li>`;
+        } else {
+          if (inList) { html += '</ul>'; inList = false; }
+          html += `<p class="mb-1">${fmtInline(line)}</p>`;
+        }
+      }
+      if (inList) html += '</ul>';
+      return `<div class="cv-ai-msg-content">${html || safe}</div>`;
+    }
+
+    async function toggleCloudVaultTheme() {
+      const isLight = document.body.classList.toggle('light-theme');
+      const nextTheme = isLight ? 'light' : 'dark';
+      localStorage.setItem('cloudvault_theme', nextTheme);
+      document.querySelectorAll('[data-theme-label]').forEach(el => {
+        el.textContent = isLight ? 'Dark Mode' : 'Light Mode';
+      });
+      document.querySelectorAll('[data-theme-icon]').forEach(el => {
+        el.className = isLight ? 'bi bi-moon-stars-fill' : 'bi bi-sun-fill';
+      });
+      try {
+        await fetch('/api/theme', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme: nextTheme })
+        });
+      } catch (e) {}
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('cvToastContainer');
+      if (!container) return;
+      const bgMap = {
+        success: 'text-bg-success',
+        error: 'text-bg-danger',
+        warning: 'text-bg-warning',
+        info: 'text-bg-primary'
+      };
+      const el = document.createElement('div');
+      el.className = `toast align-items-center ${bgMap[type] || 'text-bg-primary'} border-0 show mb-2`;
+      el.setAttribute('role', 'alert');
+      el.innerHTML = `
+        <div class="d-flex">
+          <div class="toast-body fw-medium">${message}</div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" onclick="this.closest('.toast').remove()"></button>
+        </div>`;
+      container.appendChild(el);
+      setTimeout(() => el.remove(), 4200);
+    }
+
+    /* Floating CloudVault AI Drawer Controller */
+    let _floatLoaded = false;
+    function toggleFloatingAiDrawer() {
+      const drawer = document.getElementById('cvAiDrawer');
+      if (!drawer) return;
+      const opening = drawer.classList.toggle('d-none') === false;
+      if (opening && !_floatLoaded) {
+        loadFloatingAiHistory();
+      }
+      if (opening) {
+        setTimeout(() => document.getElementById('cvFloatInput')?.focus(), 80);
+      }
+    }
+
+    function renderFloatingMessages(history, showLoading = false) {
+      const box = document.getElementById('cvFloatChatMessages');
+      if (!box) return;
+      if ((!history || !history.length) && !showLoading) {
+        box.innerHTML = `<div class="small text-muted-cv text-center my-auto py-4">Ask about your S3 storage, AWS concepts, or attach a PDF!</div>`;
+        return;
+      }
+      const items = (history || []).slice(-18).map((m) => {
+        const isUser = m.role === 'user';
+        const src = (m.sources && m.sources.length)
+          ? `<div class="mt-1 pt-1 border-top" style="font-size:0.7rem;border-color:var(--border-glass) !important;">${m.sources.map(s => `<span class="cv-badge cv-badge-purple me-1">${cvEscapeHtml(s.file_name)} p.${s.page}</span>`).join('')}</div>`
+          : '';
+        return `
+          <div class="p-2 rounded-3 ${isUser ? 'ms-auto' : ''}" style="max-width: 90%; background: ${isUser ? 'rgba(124,58,237,0.28)' : 'rgba(15,23,42,0.68)'}; border: 1px solid var(--border-glass);">
+            <div class="fw-bold mb-1 ${isUser ? 'text-info' : 'gradient-text'}" style="font-size:0.72rem;">${isUser ? 'You' : 'CloudVault AI'}</div>
+            <div class="small">${isUser ? cvEscapeHtml(m.message) : renderAiMarkdown(m.message)}</div>
+            ${src}
+          </div>`;
+      });
+      if (showLoading) {
+        items.push(`
+          <div class="p-2 rounded-3" style="max-width: 75%; background: rgba(15,23,42,0.68); border: 1px solid var(--border-glass);">
+            <div class="fw-bold mb-1 gradient-text" style="font-size:0.72rem;">CloudVault AI</div>
+            <div class="cv-typing-dots"><span></span><span></span><span></span></div>
+          </div>`);
+      }
+      box.innerHTML = items.join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadFloatingAiHistory() {
+      try {
+        const resp = await fetch('/api/ai/history');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        _floatLoaded = true;
+        renderFloatingMessages(data.history || []);
+      } catch (e) {}
+    }
+
+    async function clearFloatingAiHistory() {
+      try {
+        await fetch('/api/ai/history', { method: 'DELETE' });
+        renderFloatingMessages([]);
+        if (typeof renderAiMessages === 'function') renderAiMessages([]);
+        showToast('AI chat history cleared', 'info');
+      } catch (e) {}
+    }
+
+    function clearFloatingAttachment() {
+      const fi = document.getElementById('cvFloatFileInput');
+      const badge = document.getElementById('cvFloatAttachBadge');
+      if (fi) fi.value = '';
+      if (badge) badge.classList.add('d-none');
+    }
+
+    function sendFloatingAiPrompt(text) {
+      const inp = document.getElementById('cvFloatInput');
+      if (!inp) return;
+      inp.value = text;
+      document.getElementById('cvFloatAiForm')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    }
+
+    document.getElementById('cvFloatFileInput')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      const badge = document.getElementById('cvFloatAttachBadge');
+      const lbl = document.getElementById('cvFloatAttachName');
+      if (f && badge && lbl) {
+        lbl.textContent = `Attached: ${f.name}`;
+        badge.classList.remove('d-none');
+      }
+    });
+
+    document.getElementById('cvFloatAiForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('cvFloatInput');
+      const fi = document.getElementById('cvFloatFileInput');
+      const btn = document.getElementById('cvFloatSendBtn');
+      const question = (inp?.value || '').trim();
+      if (!question) return;
+      if (btn) btn.disabled = true;
+      renderFloatingMessages([{ role: 'user', message: question }], true);
+      try {
+        let resp;
+        if (fi?.files?.length) {
+          const fd = new FormData();
+          fd.append('question', question);
+          fd.append('mode', 'auto');
+          fd.append('file', fi.files[0]);
+          resp = await fetch('/api/ai/ask', { method: 'POST', body: fd });
+        } else {
+          resp = await fetch('/api/ai/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question, mode: 'auto' }),
+          });
+        }
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || 'AI request failed');
+        inp.value = '';
+        clearFloatingAttachment();
+        _floatLoaded = true;
+        renderFloatingMessages(data.history || []);
+        if (typeof renderAiMessages === 'function') renderAiMessages(data.history || []);
+        if (data.attached_file && typeof refreshDashboardData === 'function') refreshDashboardData();
+      } catch (err) {
+        showToast(err.message, 'error');
+        loadFloatingAiHistory();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

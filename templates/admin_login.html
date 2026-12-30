@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Admin Login – CloudVault AWS Console{% endblock %}
+{% block body %}
+<div class="container py-4 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex justify-content-between align-items-center py-2">
+    <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+      <span class="brand-mark"><i class="bi bi-shield-lock-fill fs-5"></i></span>
+      <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span> <span class="cv-badge cv-badge-amber ms-1">Admin</span></span>
+    </a>
+    <div class="d-flex gap-2 align-items-center">
+      <a href="{{ url_for('login_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-person me-1"></i>User Login</a>
+      <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
+      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()">
+        <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+      </button>
+    </div>
+  </header>
+
+  <div class="row justify-content-center align-items-center my-4">
+    <div class="col-md-8 col-lg-5">
+      <div class="glass-card p-4 p-md-5" style="border-color: rgba(245, 158, 11, 0.35);">
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span class="cv-badge cv-badge-amber"><i class="bi bi-shield-shaded"></i> Admin 2FA Portal</span>
+          <span class="cv-badge cv-badge-purple">Password + OTP</span>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for cat, msg in messages %}
+              <div class="alert alert-{{ 'danger' if cat == 'error' else ('warning' if cat == 'warning' else ('success' if cat == 'success' else 'info')) }} d-flex align-items-start gap-2 py-2 px-3 rounded-3 small fw-semibold border-0 shadow-sm" role="alert">
+                <i class="bi {{ 'bi-exclamation-octagon-fill' if cat == 'error' else ('bi-exclamation-triangle-fill' if cat == 'warning' else 'bi-info-circle-fill') }} mt-1"></i>
+                <div>{{ msg }}</div>
+              </div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        {% if stage == 'otp' %}
+        <h3 class="fw-bold mb-1">Admin OTP Verification</h3>
+        <p class="text-muted-cv small mb-2">Enter the 6-digit security code sent to <strong class="mono">{{ masked_email }}</strong>. Expires in 5 minutes.</p>
+        {% if sandbox_mode %}
+        <p class="small text-info mb-3"><i class="bi bi-terminal me-1"></i>Sandbox mode: read the latest 6-digit OTP in <code>instance/otp_sandbox.log</code>.</p>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('admin_login_page') }}" class="d-grid gap-3 mb-3">
+          <input type="hidden" name="step" value="verify_otp" />
+          <div>
+            <label class="form-label small fw-semibold">6-Digit OTP Code</label>
+            <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-4" maxlength="6" pattern="\d{6}" placeholder="000000" required autofocus />
+          </div>
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-shield-check me-2"></i>Verify OTP &amp; Enter Console
+          </button>
+        </form>
+
+        <div class="d-flex gap-2">
+          <form method="post" action="{{ url_for('admin_login_page') }}" class="flex-fill">
+            <input type="hidden" name="step" value="resend" />
+            <button type="submit" class="btn btn-cv-glass btn-sm w-100" id="btnAdminResendOtp" data-cooldown="{{ cooldown|default(0) }}">
+              Resend OTP
+            </button>
+          </form>
+          <form method="post" action="{{ url_for('admin_login_page') }}">
+            <input type="hidden" name="step" value="cancel" />
+            <button type="submit" class="btn btn-cv-glass btn-sm">Cancel</button>
+          </form>
+        </div>
+
+        {% else %}
+        <h3 class="fw-bold mb-1">Administrator Sign In</h3>
+        <p class="text-muted-cv small mb-4">Authorized administrators only. Password verification triggers a 6-digit Amazon SES OTP.</p>
+
+        <form method="post" action="{{ url_for('admin_login_page') }}" class="d-grid gap-3">
+          <input type="hidden" name="step" value="credentials" />
+          <div>
+            <label class="form-label small fw-semibold">Administrator Email</label>
+            <input type="email" name="email" class="form-control cv-input" value="{{ email|default('') }}" placeholder="admin@cloudvault.io" required />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Password</label>
+            <div class="input-group">
+              <input type="password" name="password" id="adminPasswordInput" class="form-control cv-input" placeholder="Enter administrator password" required />
+              <button type="button" class="btn btn-cv-glass px-3" onclick="togglePasswordField('adminPasswordInput', this)" title="Show or hide password" aria-label="Toggle password visibility">
+                <i class="bi bi-eye"></i>
+              </button>
+            </div>
+          </div>
+          {% if sandbox_mode %}
+          <div class="small p-2 rounded-3 text-muted-cv" style="background: rgba(148,163,184,0.08); border: 1px solid var(--border-glass);">
+            <i class="bi bi-info-circle text-info me-1"></i>Authorized admins: <code class="text-info">admin@cloudvault.io</code> or <code class="text-info">harshabs179@gmail.com</code> (6-digit OTP is logged to <code>instance/otp_sandbox.log</code>).
+          </div>
+          {% endif %}
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="remember_me" id="adminRememberMe" />
+            <label class="form-check-label small text-muted-cv" for="adminRememberMe">Keep admin session active</label>
+          </div>
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-envelope-arrow-up me-2"></i>Verify Password &amp; Send OTP
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <footer class="text-center small text-muted-cv py-2">
+    Protected by Role-Based Access Control, PBKDF2-HMAC-SHA256 &amp; 6-Digit OTP Verification
+  </footer>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function togglePasswordField(inputId, btn) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    const isHidden = inp.type === 'password';
+    inp.type = isHidden ? 'text' : 'password';
+    const icon = btn?.querySelector('i');
+    if (icon) icon.className = isHidden ? 'bi bi-eye-slash' : 'bi bi-eye';
+  }
+
+  const btn = document.getElementById('btnAdminResendOtp');
+  if (btn) {
+    let sec = parseInt(btn.dataset.cooldown || '0', 10);
+    if (sec > 0) {
+      const tick = () => {
+        if (sec <= 0) {
+          btn.disabled = false;
+          btn.textContent = 'Resend OTP';
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = `Resend OTP (${sec}s)`;
+        sec -= 1;
+        setTimeout(tick, 1000);
+      };
+      tick();
+    }
+  }
+</script>
+{% endblock %}
