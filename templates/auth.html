@@ -1,26 +1,26 @@
 {% extends "base.html" %}
 {% block title %}{{ 'User Sign In' if mode == 'login' else 'Create User Account' }} – CloudVault{% endblock %}
 {% block body %}
-<div class="container py-4 min-vh-100 d-flex flex-column justify-content-between">
-  <header class="d-flex justify-content-between align-items-center py-2">
+<div class="container py-3 py-md-4 px-3 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
     <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
       <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
       <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></span>
     </a>
-    <div class="d-flex gap-2 align-items-center">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
       <a href="{{ url_for('admin_login_page') }}" class="btn btn-cv-glass btn-sm" style="border-color: rgba(245, 158, 11, 0.45);">
-        <i class="bi bi-shield-lock text-warning me-1"></i>Admin Login
+        <i class="bi bi-shield-lock text-warning me-1"></i>Admin<span class="d-none d-sm-inline"> Login</span>
       </a>
       <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
-      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()">
+      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" aria-label="Toggle theme">
         <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
       </button>
     </div>
   </header>
 
-  <div class="row justify-content-center align-items-center my-4">
-    <div class="col-md-8 col-lg-5">
-      <div class="glass-card p-4 p-md-5">
+  <div class="row justify-content-center align-items-center my-3 my-md-4">
+    <div class="col-12 col-sm-10 col-md-8 col-lg-5">
+      <div class="glass-card p-3 p-sm-4 p-md-5">
         <div class="d-flex gap-2 mb-4 p-1 rounded-4" style="background: rgba(15, 23, 42, 0.45); border: 1px solid var(--border-glass);">
           <a href="{{ url_for('login_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'login' else 'text-muted-cv' }}">User Login</a>
           <a href="{{ url_for('register_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'register' else 'text-muted-cv' }}">Register</a>
@@ -45,7 +45,7 @@
           <input type="hidden" name="step" value="verify_otp" />
           <div>
             <label class="form-label small fw-semibold">6-Digit OTP Code</label>
-            <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-4" maxlength="6" pattern="\d{6}" placeholder="000000" required autofocus />
+            <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-4" maxlength="6" pattern="\d{6}" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required autofocus />
           </div>
           <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">Verify 2FA &amp; Sign In</button>
         </form>

@@ -15,7 +15,7 @@
           <div class="mono text-warning" style="font-size: 0.65rem;">ADMIN CONSOLE</div>
         </div>
       </a>
-      <button class="btn btn-sm d-lg-none text-muted-cv" onclick="document.getElementById('cvAdminSidebar').classList.remove('open')">
+      <button class="btn btn-sm d-lg-none text-muted-cv" onclick="toggleAdminMobileSidebar(false)" aria-label="Close Admin Menu">
         <i class="bi bi-x-lg"></i>
       </button>
     </div>
@@ -62,11 +62,12 @@
       <div class="small text-muted-cv">{{ storage_mode|upper }} • <span id="admSidebarDbMode">{{ db_mode|upper }}</span></div>
     </div>
   </aside>
+  <div class="cv-sidebar-backdrop d-lg-none" id="cvAdminSidebarBackdrop" onclick="toggleAdminMobileSidebar(false)"></div>
 
   <div class="cv-main-content">
-    <header class="cv-topbar d-flex align-items-center justify-content-between gap-3 flex-wrap">
+    <header class="cv-topbar d-flex align-items-center justify-content-between gap-2 gap-md-3 flex-wrap">
       <div class="d-flex align-items-center gap-2">
-        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="document.getElementById('cvAdminSidebar').classList.toggle('open')">
+        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="toggleAdminMobileSidebar()" aria-label="Open Admin Menu">
           <i class="bi bi-list fs-5"></i>
         </button>
         <span class="cv-badge cv-badge-amber"><i class="bi bi-shield-check"></i> Administrator Mode</span>
@@ -180,20 +181,22 @@
               </form>
             </div>
             <div class="col-lg-7">
-              <form id="admPricingForm" class="d-flex flex-wrap align-items-end gap-2">
-                <div>
-                  <label class="form-label small fw-semibold mb-1">Extra Storage Price / GB</label>
-                  <input type="number" step="0.01" min="0" id="admPricePerGbInput" class="form-control form-control-sm cv-input" value="0.05" style="width:120px;" required />
+              <form id="admPricingForm" class="row g-2 align-items-end">
+                <div class="col-6 col-sm-4">
+                  <label class="form-label small fw-semibold mb-1">Price / GB</label>
+                  <input type="number" step="0.01" min="0" id="admPricePerGbInput" class="form-control form-control-sm cv-input" value="0.05" required />
                 </div>
-                <div>
+                <div class="col-6 col-sm-3">
                   <label class="form-label small fw-semibold mb-1">Currency</label>
-                  <select id="admCurrencySelect" class="form-select form-select-sm cv-input" style="width:95px;">
+                  <select id="admCurrencySelect" class="form-select form-select-sm cv-input">
                     <option value="USD">USD</option>
                     <option value="INR">INR</option>
                     <option value="EUR">EUR</option>
                   </select>
                 </div>
-                <button type="submit" class="btn btn-cv-primary btn-sm text-nowrap">Update Storage Price</button>
+                <div class="col-12 col-sm-5">
+                  <button type="submit" class="btn btn-cv-primary btn-sm w-100 text-nowrap">Update Storage Price</button>
+                </div>
               </form>
             </div>
           </div>
@@ -514,9 +517,9 @@
         <!-- Searchable Customer Transactions & Settlement Table -->
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
           <h6 class="fw-bold small text-uppercase text-muted-cv mb-0">Customer Transactions &amp; Bank Settlements</h6>
-          <div class="d-flex gap-2">
-            <input type="search" id="admPaySearch" class="form-control form-control-sm cv-input" placeholder="Search TXN, customer, UPI..." style="width: 210px;" oninput="filterAdminPayments()" />
-            <select id="admPayStatusFilter" class="form-select form-select-sm cv-input" style="width: 130px;" onchange="filterAdminPayments()">
+          <div class="d-flex flex-wrap gap-2 w-100 w-md-auto" style="max-width: 380px;">
+            <input type="search" id="admPaySearch" class="form-control form-control-sm cv-input flex-grow-1" style="min-width: 140px;" placeholder="Search TXN, customer, UPI..." oninput="filterAdminPayments()" />
+            <select id="admPayStatusFilter" class="form-select form-select-sm cv-input" style="flex: 0 1 130px;" onchange="filterAdminPayments()">
               <option value="all">All Status</option>
               <option value="paid">Paid</option>
               <option value="pending">Pending</option>
@@ -657,10 +660,20 @@
     return `${val.toFixed(2)} TB`;
   }
 
+  function toggleAdminMobileSidebar(forceOpen) {
+    const sb = document.getElementById('cvAdminSidebar');
+    const bd = document.getElementById('cvAdminSidebarBackdrop');
+    if (!sb) return;
+    const isOpen = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('open');
+    sb.classList.toggle('open', isOpen);
+    if (bd) bd.classList.toggle('show', isOpen);
+  }
+
   function switchAdminTab(tab) {
     document.querySelectorAll('#adminSidebarNav .cv-nav-item[data-section]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.section === tab);
     });
+    toggleAdminMobileSidebar(false);
     const map = {
       users: document.getElementById('adm-sec-users'),
       files: document.getElementById('adm-sec-files'),

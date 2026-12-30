@@ -86,7 +86,7 @@
 
       <!-- Right Column: AI Modes, Document Tools, Suggestions & Conversational Chat -->
       <div class="col-lg-8 col-xl-9">
-        <div class="glass-card p-3 p-md-4 d-flex flex-column" style="min-height: 680px;">
+        <div class="glass-card p-3 p-md-4 d-flex flex-column cv-ai-page-card">
           <!-- Header & Mode Selector -->
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom" style="border-color: var(--border-glass) !important;">
             <div class="d-flex flex-wrap gap-2" id="aiModeBar">
@@ -157,13 +157,13 @@
               <span class="text-truncate" id="aiPageAttachName"></span>
               <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearPageAttachment()"><i class="bi bi-x-circle-fill"></i></button>
             </div>
-            <div class="d-flex gap-2 align-items-center">
+            <div class="d-flex flex-wrap flex-sm-nowrap gap-2 align-items-center">
               <label class="btn btn-cv-glass px-3 mb-0 text-nowrap" title="Attach file & send with prompt">
                 <i class="bi bi-paperclip"></i>
                 <input type="file" id="aiPageAttachInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log,.xml,.yaml,.yml" />
               </label>
-              <input type="text" id="aiPagePromptInput" class="form-control cv-input" placeholder="Ask CloudVault AI about AWS S3, your live storage, or uploaded PDFs..." required />
-              <button type="submit" class="btn btn-cv-primary px-4 text-nowrap" id="aiPageSubmitBtn">
+              <input type="text" id="aiPagePromptInput" class="form-control cv-input flex-grow-1" style="min-width: 0;" placeholder="Ask CloudVault AI about AWS S3, storage, or PDFs..." required />
+              <button type="submit" class="btn btn-cv-primary px-4 text-nowrap flex-grow-1 flex-sm-grow-0" id="aiPageSubmitBtn">
                 <i class="bi bi-send-fill me-1"></i>Send
               </button>
             </div>

@@ -91,18 +91,19 @@
       </button>
     </div>
   </aside>
+  <div class="cv-sidebar-backdrop d-lg-none" id="cvSidebarBackdrop" onclick="toggleMobileSidebar()"></div>
 
   <!-- Main Workspace Area -->
   <div class="cv-main-content">
     <!-- Topbar -->
-    <header class="cv-topbar d-flex align-items-center justify-content-between gap-3 flex-wrap">
-      <div class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 520px;">
-        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="toggleMobileSidebar()" aria-label="Open Sidebar">
+    <header class="cv-topbar d-flex align-items-center justify-content-between gap-2 gap-md-3 flex-wrap">
+      <div class="d-flex align-items-center gap-2 flex-grow-1" style="min-width: 200px; max-width: 520px;">
+        <button class="btn btn-cv-glass btn-sm d-lg-none flex-shrink-0" onclick="toggleMobileSidebar()" aria-label="Open Sidebar">
           <i class="bi bi-list fs-5"></i>
         </button>
-        <div class="input-group">
+        <div class="input-group flex-grow-1" style="min-width: 0;">
           <span class="input-group-text cv-input border-end-0"><i class="bi bi-search text-muted-cv"></i></span>
-          <input type="search" id="globalSearchInput" class="form-control cv-input border-start-0" placeholder="Smart search by filename, tag, AI category, or folder..." />
+          <input type="search" id="globalSearchInput" class="form-control cv-input border-start-0" placeholder="Search files, tags, or folders..." />
         </div>
       </div>
 
@@ -317,7 +318,7 @@
               <button class="btn btn-outline-danger btn-sm d-none" id="btnBulkTrash" onclick="trashSelectedFiles()">
                 <i class="bi bi-trash3 me-1"></i>Move to Trash (<span id="bulkTrashCount">0</span>)
               </button>
-              <select id="filterCategorySelect" class="form-select form-select-sm cv-input" style="width: auto;" onchange="reloadFilesView()">
+              <select id="filterCategorySelect" class="form-select form-select-sm cv-input" style="flex: 1 1 130px; width: auto;" onchange="reloadFilesView()">
                 <option value="all">All Types</option>
                 <option value="pdf">PDF</option>
                 <option value="image">Images</option>
@@ -328,7 +329,7 @@
                 <option value="zip">ZIP Archives</option>
                 <option value="other">Other</option>
               </select>
-              <select id="sortFilesSelect" class="form-select form-select-sm cv-input" style="width: auto;" onchange="reloadFilesView()">
+              <select id="sortFilesSelect" class="form-select form-select-sm cv-input" style="flex: 1 1 130px; width: auto;" onchange="reloadFilesView()">
                 <option value="date_desc">Newest First</option>
                 <option value="date_asc">Oldest First</option>
                 <option value="name_asc">Name (A → Z)</option>
@@ -375,13 +376,13 @@
 
       <!-- 3. UPLOAD FILES VIEW -->
       <section id="view-upload" class="cv-view d-none">
-        <div class="glass-card p-4 p-lg-5">
+        <div class="glass-card p-3 p-sm-4 p-lg-5">
           <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
             <div>
               <h4 class="fw-bold mb-1">Upload Files to Amazon S3</h4>
               <p class="text-muted-cv mb-0">Pre-upload SHA-256 duplicate warning, server-side encryption (SSE-S3 / SSE-KMS), and automatic temporary file expiry.</p>
             </div>
-            <div class="row g-2" style="min-width: 320px; max-width: 680px;">
+            <div class="row g-2 w-100" style="max-width: 680px;">
               <div class="col-sm-4">
                 <label class="form-label small fw-semibold mb-1">Destination Folder</label>
                 <select id="uploadTargetFolder" class="form-select cv-input"></select>
@@ -441,7 +442,7 @@
           </div>
 
           <div class="col-lg-8">
-            <div class="glass-card p-4 d-flex flex-column" style="min-height: 560px;">
+            <div class="glass-card p-3 p-sm-4 d-flex flex-column cv-ai-workspace-card">
               <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
                   <h5 class="fw-bold mb-0"><i class="bi bi-stars text-info me-2"></i>CloudVault AI Assistant</h5>
@@ -491,13 +492,13 @@
                   <span class="text-truncate" id="dashAiAttachName"></span>
                   <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearDashAiAttachment()"><i class="bi bi-x-circle-fill"></i></button>
                 </div>
-                <div class="d-flex gap-2">
+                <div class="d-flex flex-wrap flex-sm-nowrap gap-2">
                   <label class="btn btn-cv-glass px-3 mb-0 text-nowrap" title="Attach file to S3 & analyze">
                     <i class="bi bi-paperclip"></i>
                     <input type="file" id="dashAiAttachInput" class="d-none" accept=".pdf,.txt,.md,.csv,.json,.py,.sql,.log" />
                   </label>
-                  <input type="text" id="aiQuestionInput" class="form-control cv-input" placeholder="Ask CloudVault AI (cloud concepts, live S3 storage, or PDF questions)..." required />
-                  <button type="submit" class="btn btn-cv-primary px-4 text-nowrap" id="aiAskBtn">
+                  <input type="text" id="aiQuestionInput" class="form-control cv-input flex-grow-1" style="min-width: 0;" placeholder="Ask CloudVault AI (cloud, S3, or PDFs)..." required />
+                  <button type="submit" class="btn btn-cv-primary px-4 text-nowrap flex-grow-1 flex-sm-grow-0" id="aiAskBtn">
                     <i class="bi bi-send-fill me-1"></i>Ask AI
                   </button>
                 </div>
@@ -558,13 +559,13 @@
             <div class="glass-card p-4 h-100">
               <h5 class="fw-bold mb-3">AWS S3 Bucket &amp; Lifecycle Policy</h5>
               <div class="d-grid gap-2">
-                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(6,182,212,0.08); border: 1px solid var(--border-glass);">
-                  <span class="text-muted-cv">S3 Bucket</span><strong class="mono">{{ bucket_name }}</strong>
+                <div class="d-flex flex-wrap justify-content-between gap-1 p-3 rounded-4" style="background: rgba(6,182,212,0.08); border: 1px solid var(--border-glass);">
+                  <span class="text-muted-cv">S3 Bucket</span><strong class="mono text-break">{{ bucket_name }}</strong>
                 </div>
-                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(124,58,237,0.08); border: 1px solid var(--border-glass);">
+                <div class="d-flex flex-wrap justify-content-between gap-1 p-3 rounded-4" style="background: rgba(124,58,237,0.08); border: 1px solid var(--border-glass);">
                   <span class="text-muted-cv">Storage Engine / Region</span><strong class="mono">{{ storage_mode|upper }} • {{ aws_region }}</strong>
                 </div>
-                <div class="d-flex justify-content-between p-2.5 p-3 rounded-4" style="background: rgba(16,185,129,0.08); border: 1px solid var(--border-glass);">
+                <div class="d-flex flex-wrap justify-content-between gap-1 p-3 rounded-4" style="background: rgba(16,185,129,0.08); border: 1px solid var(--border-glass);">
                   <span class="text-muted-cv">Lifecycle &amp; Encryption</span><strong class="small text-success">{{ default_sse_mode|default('AES256') }} • IA (30d) → Glacier (90d)</strong>
                 </div>
                 <button type="button" class="btn btn-cv-primary mt-2" onclick="openStorageUpgradeModal()">
@@ -826,14 +827,14 @@
             <input type="email" id="shareRecipientEmail" class="form-control cv-input" placeholder="colleague@cloudvault.io" />
           </div>
           <div class="row g-2">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold">Permission</label>
               <select id="sharePermissionSelect" class="form-select cv-input">
                 <option value="download">View &amp; Download</option>
                 <option value="view">View Only</option>
               </select>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold">Expiration</label>
               <select id="shareExpirySelect" class="form-select cv-input">
                 <option value="3600">1 Hour</option>

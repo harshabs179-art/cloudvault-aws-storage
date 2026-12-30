@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Verify Email &amp; Mobile – CloudVault{% endblock %}
 {% block body %}
-<div class="container py-4 min-vh-100 d-flex flex-column justify-content-between">
-  <header class="d-flex justify-content-between align-items-center py-2">
+<div class="container py-3 py-md-4 px-3 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
     <a href="{{ url_for('dashboard_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
       <span class="brand-mark"><i class="bi bi-cloud-check-fill fs-5"></i></span>
       <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></span>
@@ -53,7 +53,7 @@
             <form method="post" action="{{ url_for('verify_contact_page') }}" class="d-grid gap-2 mb-3">
               <input type="hidden" name="action" value="verify_email" />
               <label class="form-label small fw-semibold mb-0">Enter 6-Digit Email OTP (expires in 5 mins)</label>
-              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" placeholder="000000" required />
+              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required />
               <button type="submit" class="btn btn-cv-primary">Verify Email OTP</button>
             </form>
             <form method="post" action="{{ url_for('verify_contact_page') }}">
@@ -85,7 +85,7 @@
             <form method="post" action="{{ url_for('verify_contact_page') }}" class="d-grid gap-2 mb-3">
               <input type="hidden" name="action" value="verify_phone" />
               <label class="form-label small fw-semibold mb-0">Enter 6-Digit SMS OTP (expires in 5 mins)</label>
-              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" placeholder="000000" required />
+              <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-5" maxlength="6" pattern="\d{6}" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required />
               <button type="submit" class="btn btn-cv-primary">Verify Mobile OTP</button>
             </form>
             <form method="post" action="{{ url_for('verify_contact_page') }}">

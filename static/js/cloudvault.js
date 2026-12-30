@@ -3,7 +3,7 @@
 const state = {
   currentView: window.INITIAL_VIEW || 'dashboard',
   currentFolder: '/',
-  layoutMode: 'list',
+  layoutMode: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'grid' : 'list',
   dashboardData: null,
   isAdmin: false,
   driveLabel: 'Personal Drive',
@@ -65,8 +65,13 @@ function fmtBytes(bytes) {
   return `${val.toFixed(2)} TB`;
 }
 
-function toggleMobileSidebar() {
-  document.getElementById('cvSidebar')?.classList.toggle('open');
+function toggleMobileSidebar(forceOpen) {
+  const sb = document.getElementById('cvSidebar');
+  const bd = document.getElementById('cvSidebarBackdrop');
+  if (!sb) return;
+  const isOpen = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('open');
+  sb.classList.toggle('open', isOpen);
+  if (bd) bd.classList.toggle('show', isOpen);
 }
 
 async function apiFetch(url, options = {}) {
@@ -102,7 +107,7 @@ function switchView(view, options = {}) {
   });
 
   document.querySelectorAll('.cv-view').forEach((sec) => sec.classList.add('d-none'));
-  document.getElementById('cvSidebar')?.classList.remove('open');
+  toggleMobileSidebar(false);
 
   if (view === 'dashboard') {
     document.getElementById('view-dashboard').classList.remove('d-none');
@@ -601,7 +606,7 @@ function renderFoldersGrid(q, category) {
       ? '<span class="cv-badge cv-badge-amber ms-1">Admin Only</span>'
       : (fld.is_team ? '<span class="cv-badge cv-badge-purple ms-1">Team</span>' : '');
     return `
-    <div class="col-6 col-md-4 col-xl-3">
+    <div class="col-12 col-sm-6 col-md-4 col-xl-3">
       <div class="glass-card glass-card-hover p-3 d-flex align-items-center justify-content-between gap-2">
         <div class="d-flex align-items-center gap-2 text-truncate" style="cursor:pointer; flex:1;" onclick="openFolder(${jsArg(fld.path)})">
           <i class="bi ${iconCls} fs-4"></i>
@@ -695,6 +700,8 @@ async function downloadSelectedZip() {
 function renderFilesContainer() {
   const container = document.getElementById('filesContainer');
   const countLabel = document.getElementById('filesCountLabel');
+  const layoutIcon = document.getElementById('layoutToggleIcon');
+  if (layoutIcon) layoutIcon.className = state.layoutMode === 'list' ? 'bi bi-grid-3x3-gap-fill' : 'bi bi-list-ul';
   if (!container) return;
 
   const files = state.filesList;
@@ -793,7 +800,7 @@ function renderFileCard(f) {
   const encShort = f.encryption_algo === 'aws:kms' ? 'SSE-KMS' : 'SSE-S3';
   const expText = f.expires_at_fmt ? `<div class="text-warning small mb-1" style="font-size:0.72rem;"><i class="bi bi-hourglass-split me-1"></i>Expires ${escapeHtml(f.expires_at_fmt)}</div>` : '';
   return `
-    <div class="col-sm-6 col-lg-4 col-xl-3">
+    <div class="col-12 col-sm-6 col-lg-4 col-xl-3">
       <div class="glass-card glass-card-hover p-3 h-100 d-flex flex-column justify-content-between">
         <div>
           <div class="d-flex justify-content-between align-items-start mb-3">
@@ -810,9 +817,9 @@ function renderFileCard(f) {
           ${expText}
           <div class="small text-muted-cv mb-3" style="font-size:0.74rem;">${escapeHtml(f.upload_date_fmt)}</div>
         </div>
-        <div class="d-flex justify-content-between align-items-center pt-2 border-top" style="border-color: var(--border-glass) !important;">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top" style="border-color: var(--border-glass) !important;">
           <span class="mono text-muted-cv text-truncate" style="font-size:0.7rem; max-width:95px;">${escapeHtml(f.folder_path)}</span>
-          <div class="d-flex gap-1">${renderFileActionsHtml(f)}</div>
+          <div class="d-flex flex-wrap gap-1">${renderFileActionsHtml(f)}</div>
         </div>
       </div>
     </div>`;
