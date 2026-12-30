@@ -435,7 +435,7 @@ def mirror_commit_to_supabase_rest(
     """FK-ordered live PostgREST mirror for committed SQLite writes (non-blocking by default)."""
     if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY:
         return
-    if blocking:
+    if blocking or Config.IS_VERCEL:
         _execute_mirror_batch(upsert_tables, delete_ops, sqlite_path)
         return
 
@@ -448,6 +448,44 @@ def mirror_commit_to_supabase_rest(
             del_bucket = _PENDING_DELETES.setdefault(sqlite_path, [])
             del_bucket.extend(delete_ops)
     _MIRROR_WAKE.set()
+
+
+def hydrate_sqlite_from_supabase_rest(sqlite_path: str) -> int:
+    """Populate ephemeral /tmp SQLite on Vercel cold start from Supabase PostgREST."""
+    if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY:
+        return 0
+    url = Config.SUPABASE_URL.rstrip("/")
+    key = Config.SUPABASE_SERVICE_ROLE_KEY
+    total = 0
+    with _REST_SYNC_LOCK:
+        with closing(sqlite3.connect(sqlite_path, timeout=15.0)) as sq_conn:
+            sq_conn.execute("PRAGMA foreign_keys = OFF;")
+            for table, _pk in CLOUDVAULT_TABLES_ORDER:
+                endpoint = f"{url}/rest/v1/{table}?select=*"
+                req = urllib.request.Request(
+                    endpoint,
+                    method="GET",
+                    headers={"apikey": key, "Authorization": f"Bearer {key}"},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=6) as resp:
+                        rows = json.loads(resp.read().decode("utf-8", errors="ignore") or "[]")
+                    if not isinstance(rows, list) or not rows:
+                        continue
+                    cols_info = sq_conn.execute(f"PRAGMA table_info({table})").fetchall()
+                    valid_cols = [c[1] for c in cols_info]
+                    row_cols = [c for c in valid_cols if c in rows[0]]
+                    if not row_cols:
+                        continue
+                    placeholders = ", ".join(["?"] * len(row_cols))
+                    col_list = ", ".join(row_cols)
+                    sql = f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})"
+                    sq_conn.executemany(sql, [[r.get(c) for c in row_cols] for r in rows])
+                    total += len(rows)
+                except Exception:
+                    continue
+            sq_conn.commit()
+    return total
 
 
 def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:

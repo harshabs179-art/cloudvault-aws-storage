@@ -23,6 +23,7 @@ os.environ["SUPABASE_ANON_KEY"] = ""
 os.environ["SUPABASE_SERVICE_ROLE_KEY"] = ""
 os.environ["SUPABASE_DB_URL"] = ""
 os.environ["DATABASE_URL"] = ""
+os.environ["CLOUDVAULT_NO_AUTO_APP"] = "1"
 
 import notifications  # noqa: E402
 notifications.SANDBOX_LOG_PATH = Path(_TMP.name) / "otp_sandbox_test.log"

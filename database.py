@@ -3089,6 +3089,14 @@ def init_db_and_seed() -> None:
     """Initialize all 12 relational tables and seed initial Admin & User workspaces on first run."""
     _ensure_schema()
     existing_users = list_all_users()
+    if not existing_users and Config.IS_VERCEL and Config.get_db_mode() == "supabase_rest":
+        try:
+            from supabase_service import hydrate_sqlite_from_supabase_rest
+
+            hydrate_sqlite_from_supabase_rest(Config.LOCAL_DB_PATH)
+            existing_users = list_all_users()
+        except Exception:
+            pass
     if existing_users:
         ensure_admin_seeded()
         return

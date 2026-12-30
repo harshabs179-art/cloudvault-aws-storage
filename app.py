@@ -151,7 +151,11 @@ def create_app() -> Flask:
     app.config["SESSION_COOKIE_SECURE"] = os.environ.get("HTTPS_ONLY", "false").lower() == "true"
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     _boot_asset_version = str(int(time.time()))
-    _server_auth_epoch = secrets.token_hex(8)
+    _server_auth_epoch = (
+        hashlib.sha256(f"{Config.SECRET_KEY}::vercel".encode("utf-8")).hexdigest()[:16]
+        if Config.IS_VERCEL
+        else secrets.token_hex(8)
+    )
     app.extensions["server_auth_epoch"] = _server_auth_epoch
     _quota_locks_guard = threading.Lock()
     _user_quota_locks: Dict[str, threading.Lock] = {}
@@ -4387,8 +4391,11 @@ def _start_backup_scheduler(application: Flask) -> None:
     t.start()
 
 
+app = create_app() if os.environ.get("CLOUDVAULT_NO_AUTO_APP") != "1" else None  # type: ignore[assignment]
+
+
 if __name__ == "__main__":
-    application = create_app()
+    application = app or create_app()
     _start_expiry_reaper(application)
     _start_backup_scheduler(application)
     host = os.environ.get("FLASK_HOST", "127.0.0.1")

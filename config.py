@@ -43,6 +43,7 @@ def _load_or_create_secret_key() -> str:
 
 class Config:
     APP_NAME = "CloudVault"
+    IS_VERCEL = IS_VERCEL
     SECRET_KEY = os.environ.get("SECRET_KEY") or _load_or_create_secret_key()
     PERMANENT_SESSION_LIFETIME = timedelta(days=14)
     SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))  # 30 minutes
