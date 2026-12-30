@@ -1346,6 +1346,105 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_15_login_session_persistence_and_twilio_independence(self) -> None:
+        from unittest.mock import patch
+        from config import Config
+
+        # Force live email-optional mode where Twilio is intentionally broken/unconfigured
+        prev_notify = Config.NOTIFY_MODE
+        prev_sid = Config.TWILIO_ACCOUNT_SID
+        prev_tok = Config.TWILIO_AUTH_TOKEN
+        prev_vsid = Config.TWILIO_VERIFY_SERVICE_SID
+        prev_smtp_user = Config.SMTP_USER
+        prev_smtp_pw = Config.SMTP_PASSWORD
+        try:
+            Config.NOTIFY_MODE = "twilio"
+            Config.TWILIO_ACCOUNT_SID = "AC_BROKEN"
+            Config.TWILIO_AUTH_TOKEN = "BAD_TOKEN"
+            Config.TWILIO_VERIFY_SERVICE_SID = "VA_BROKEN"
+            Config.SMTP_USER = ""
+            Config.SMTP_PASSWORD = ""
+
+            # 1-2. Admin login: wrong password -> 401; correct password -> works even when Twilio is broken
+            bad_adm = self.client.post(
+                "/admin/login",
+                data={"step": "credentials", "email": "admin@cloudvault.io", "password": "WrongPassword!"},
+                follow_redirects=False,
+            )
+            self.assertEqual(bad_adm.status_code, 401)
+
+            good_adm = self.client.post(
+                "/admin/login",
+                data={"step": "credentials", "email": "admin@cloudvault.io", "password": "Admin@2026", "remember_me": "on"},
+                follow_redirects=False,
+            )
+            self.assertEqual(good_adm.status_code, 302)
+            self.assertIn("/admin", good_adm.headers.get("Location", ""))
+
+            # 5-6. Refresh & navigate admin console without being asked to log in again
+            self.assertEqual(self.client.get("/admin").status_code, 200)
+            self.assertEqual(self.client.get("/admin").status_code, 200)
+            self.assertEqual(self.client.get("/api/admin/overview").status_code, 200)
+
+            # 7. Logout & login again
+            out_adm = self.client.get("/logout", follow_redirects=False)
+            self.assertEqual(out_adm.status_code, 302)
+            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 302)
+
+            # 3-4. User login: wrong password -> 401; correct password -> redirects to /dashboard even with 2FA & broken Twilio
+            self.assertEqual(
+                self.client.post("/login", data={"step": "credentials", "email": "aarav@cloudvault.io", "password": "BadPass!"}).status_code,
+                401,
+            )
+            with patch("urllib.request.urlopen", side_effect=OSError("Twilio unreachable")):
+                good_usr = self.client.post(
+                    "/login",
+                    data={"step": "credentials", "email": "aarav@cloudvault.io", "password": "Cloud@2026", "remember_me": "on"},
+                    follow_redirects=False,
+                )
+            self.assertEqual(good_usr.status_code, 302)
+            self.assertIn("/dashboard", good_usr.headers.get("Location", ""))
+
+            # 5-6. Refresh page & navigate between dashboard routes
+            self.assertEqual(self.client.get("/dashboard").status_code, 200)
+            self.assertEqual(self.client.get("/dashboard?view=files").status_code, 200)
+            self.assertEqual(self.client.get("/ai-assistant").status_code, 200)
+            self.assertEqual(self.client.get("/verify-contact").status_code, 200)
+            self.assertEqual(self.client.get("/api/auth/me").status_code, 200)
+
+            # 9. Role separation: normal user cannot access admin dashboard or admin APIs
+            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 302)
+            self.assertEqual(self.client.get("/api/admin/overview").status_code, 403)
+
+            # 8. Simulate browser close & reopen + server app restart using persisted session cookie
+            cookie = self.client.get_cookie("cloudvault_session")
+            self.assertIsNotNone(cookie)
+            restarted_app = create_app()
+            restarted_app.testing = True
+            reopened_client = restarted_app.test_client()
+            reopened_client.set_cookie("cloudvault_session", cookie.value)
+            self.assertEqual(reopened_client.get("/dashboard").status_code, 200)
+            self.assertEqual(reopened_client.get("/api/auth/me").get_json()["user"]["email"], "aarav@cloudvault.io")
+
+            # 11. File upload and download after login
+            up = reopened_client.post(
+                "/api/files/upload",
+                data={"folder_path": "/", "files": (io.BytesIO(b"Persistent session upload"), "session_ok.txt")},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(up.status_code, 201)
+            fid = up.get_json()["files"][0]["file_id"]
+            dl = reopened_client.get(f"/api/files/{fid}/download")
+            self.assertEqual(dl.status_code, 200)
+            self.assertEqual(reopened_client.get(dl.get_json()["presigned_url"]).data, b"Persistent session upload")
+        finally:
+            Config.NOTIFY_MODE = prev_notify
+            Config.TWILIO_ACCOUNT_SID = prev_sid
+            Config.TWILIO_AUTH_TOKEN = prev_tok
+            Config.TWILIO_VERIFY_SERVICE_SID = prev_vsid
+            Config.SMTP_USER = prev_smtp_user
+            Config.SMTP_PASSWORD = prev_smtp_pw
+
 
 if __name__ == "__main__":
     unittest.main()

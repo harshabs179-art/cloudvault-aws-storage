@@ -30,6 +30,7 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 from ai_service import answer_document_question, ensure_documents_indexed, handle_ai_assistant_query, run_document_tool
@@ -144,19 +145,25 @@ from supabase_service import (
 
 def create_app() -> Flask:
     app = Flask(__name__, static_folder="static", template_folder="templates")
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)  # type: ignore[method-assign]
     app.config["SECRET_KEY"] = Config.SECRET_KEY
     app.config["MAX_CONTENT_LENGTH"] = Config.MAX_CONTENT_LENGTH
     app.config["PERMANENT_SESSION_LIFETIME"] = Config.PERMANENT_SESSION_LIFETIME
+    app.config["SESSION_COOKIE_NAME"] = "cloudvault_session"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = os.environ.get("HTTPS_ONLY", "false").lower() == "true"
+    app.config["SESSION_COOKIE_PATH"] = "/"
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+    app.config["SESSION_COOKIE_SECURE"] = bool(
+        Config.IS_VERCEL
+        or (
+            os.environ.get("HTTPS_ONLY", "false").lower() == "true"
+            and os.environ.get("FLASK_HOST", "127.0.0.1") not in {"127.0.0.1", "localhost"}
+        )
+    )
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     _boot_asset_version = str(int(time.time()))
-    _server_auth_epoch = (
-        hashlib.sha256(f"{Config.SECRET_KEY}::vercel".encode("utf-8")).hexdigest()[:16]
-        if Config.IS_VERCEL
-        else secrets.token_hex(8)
-    )
+    _server_auth_epoch = hashlib.sha256(f"{Config.SECRET_KEY}::cloudvault_auth".encode("utf-8")).hexdigest()[:16]
     app.extensions["server_auth_epoch"] = _server_auth_epoch
     _quota_locks_guard = threading.Lock()
     _user_quota_locks: Dict[str, threading.Lock] = {}
@@ -232,6 +239,7 @@ def create_app() -> Flask:
         g.user = None
         g.user_summary = None
         g.user_theme = "dark"
+        g.session_expired = False
         if uid:
             now_ts = time.time()
             last_act = float(session.get("last_active_at") or now_ts)
@@ -243,6 +251,7 @@ def create_app() -> Flask:
                 or (now_ts - login_at) > max_age
             ):
                 session.clear()
+                g.session_expired = True
             else:
                 user = get_user_by_id(uid)
                 sess_ver = int(session.get("session_version", 1) or 1)
@@ -264,14 +273,16 @@ def create_app() -> Flask:
                         session["theme"] = g.user_theme
                     session["last_active_at"] = now_ts
                     g.user_summary = _serialize_user(user)
-                elif user and (not user.get("is_active", True) or sess_ver != int(user.get("session_version", 1) or 1)):
+                else:
                     session.clear()
+                    g.session_expired = True
 
     def api_login_required(fn: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
-                return jsonify({"error": "Authentication required. Please log in."}), 401
+                msg = "Session expired. Please log in again." if getattr(g, "session_expired", False) else "Authentication required. Please log in."
+                return jsonify({"error": msg, "session_expired": bool(getattr(g, "session_expired", False))}), 401
             return fn(*args, **kwargs)
 
         return wrapper
@@ -280,7 +291,8 @@ def create_app() -> Flask:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
-                flash("Please sign in to access your CloudVault dashboard.", "warning")
+                msg = "Your session expired. Please sign in again." if getattr(g, "session_expired", False) else "Please sign in to access your CloudVault dashboard."
+                flash(msg, "warning")
                 return redirect(url_for("login_page"))
             return fn(*args, **kwargs)
 
@@ -290,7 +302,8 @@ def create_app() -> Flask:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
-                return jsonify({"error": "Admin authentication required."}), 401
+                msg = "Admin session expired. Please log in again." if getattr(g, "session_expired", False) else "Admin authentication required."
+                return jsonify({"error": msg, "session_expired": bool(getattr(g, "session_expired", False))}), 401
             if not g.user.get("is_admin"):
                 return jsonify({"error": "Forbidden: Administrator privileges required."}), 403
             return fn(*args, **kwargs)
@@ -301,11 +314,12 @@ def create_app() -> Flask:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
-                flash("Please sign in with an administrator account.", "warning")
+                msg = "Admin session expired. Please sign in again." if getattr(g, "session_expired", False) else "Please sign in with an administrator account."
+                flash(msg, "warning")
                 return redirect(url_for("admin_login_page"))
             if not g.user.get("is_admin"):
                 flash("Access denied: Administrator privileges required.", "error")
-                return redirect(url_for("dashboard_page")), 403
+                return redirect(url_for("dashboard_page"))
             return fn(*args, **kwargs)
 
         return wrapper
@@ -635,27 +649,24 @@ def create_app() -> Flask:
     def landing_page() -> Any:
         return render_template("landing.html")
 
+    def _login_requires_email_otp() -> bool:
+        """Require email OTP on login only when a working Email OTP provider (or local_sandbox) is active."""
+        return bool(getattr(g, "notify", None) and g.notify.has_email_provider)
+
     def _deliver_otp(user: Dict[str, Any], target: str, channel: str, purpose: str) -> Dict[str, Any]:
-        """Issue a hashed 6-digit OTP and send via Amazon SES/SMTP (email) and Amazon SNS/Twilio/Fast2SMS (sms)."""
+        """Issue a hashed 6-digit OTP using Email (SMTP/SES/Sandbox) or optional SMS without letting Twilio block login."""
         plain_otp, otp_rec = issue_otp(user["user_id"], target, channel, purpose)
         try:
             if channel == "sms":
                 delivery = g.notify.send_sms_otp(target, plain_otp, purpose)
             else:
+                # Login OTPs (admin_login, user_2fa) and email verification use Email ONLY (never Twilio SMS)
                 delivery = g.notify.send_email_otp(target, plain_otp, purpose)
-                # For Admin Login & 2FA, also mirror the same OTP to the user's linked mobile via SMS
-                if purpose in {"admin_login", "user_2fa"} and user.get("phone_number"):
-                    sms_delivery = g.notify.send_sms_otp(user["phone_number"], plain_otp, purpose)
-                    if delivery.get("status") == "skipped":
-                        delivery = sms_delivery
-                    elif Config.NOTIFY_MODE in {"twilio", "fast2sms", "aws", "live"}:
-                        delivery = {
-                            "channel": f"{sms_delivery['channel']} + {delivery['channel']}",
-                            "status": "sent",
-                            "masked_target": f"{sms_delivery['masked_target']} / {delivery['masked_target']}",
-                        }
+                if delivery.get("status") == "skipped":
+                    raise NotificationDeliveryError(
+                        "Email OTP provider (SMTP or Amazon SES) is not configured yet."
+                    )
         except NotificationDeliveryError:
-            # Never impose a 60s resend cooldown when the SMS/email gateway itself failed to send
             delete_otp_record(otp_rec["otp_id"])
             raise
         log_activity(
@@ -673,22 +684,19 @@ def create_app() -> Flask:
         submitted_code: str,
         phone_number: str = "",
     ) -> tuple[bool, str, Optional[Dict[str, Any]]]:
-        """Verify submitted 6-digit OTP against Twilio Verify (when active) or local DB hash."""
-        sms_capable = purpose in {"admin_login", "user_2fa", "verify_phone"} or (
-            purpose == "forgot_password" and "@" not in target
-        )
+        """Verify submitted 6-digit OTP against DB hash (or optional Twilio Verify for mobile phone checks only)."""
+        sms_only = purpose == "verify_phone" or (purpose == "forgot_password" and "@" not in target)
         if (
-            Config.NOTIFY_MODE == "twilio"
+            sms_only
+            and Config.NOTIFY_MODE == "twilio"
             and g.notify.use_twilio_verify
             and phone_number
-            and sms_capable
         ):
             ok, msg = g.notify.verify_twilio_otp(phone_number, submitted_code)
             if ok:
                 mark_latest_otp_verified(target, purpose)
                 return True, msg, None
-            if not (g.notify.use_smtp and purpose in {"admin_login", "user_2fa"}):
-                return False, msg, None
+            return False, msg, None
         return verify_otp(target, purpose, submitted_code)
 
     @app.route("/login", methods=["GET", "POST"])
@@ -760,7 +768,7 @@ def create_app() -> Flask:
                 flash("This account has been suspended by an administrator.", "error")
                 return render_template("auth.html", mode="login", stage="credentials", email=email), 403
 
-            if user.get("two_factor_enabled"):
+            if user.get("two_factor_enabled") and _login_requires_email_otp():
                 try:
                     info = _deliver_otp(user, user["email"], "email", "user_2fa")
                 except (OtpRateLimitError, NotificationDeliveryError) as exc:
@@ -840,22 +848,20 @@ def create_app() -> Flask:
             create_folder(user["user_id"], "My Documents", "/My Documents", "/")
             log_activity(user["user_id"], "REGISTER", email, f"Linked email & phone {mask_contact(phone_number)} to {user['s3_prefix']}", _client_ip())
 
-            _start_user_session(user, portal_mode="user", remember=False)
+            _start_user_session(user, portal_mode="user", remember=True)
 
-            # Send initial Email & Phone verification OTPs independently so one missing channel doesn't skip the other
-            try:
-                _deliver_otp(user, email, "email", "verify_email")
-                session["verify_cooldown_email"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
-            except (OtpRateLimitError, NotificationDeliveryError):
-                pass
-            try:
-                _deliver_otp(user, phone_number, "sms", "verify_phone")
-                session["verify_cooldown_phone"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
-            except (OtpRateLimitError, NotificationDeliveryError) as exc:
-                flash(str(exc), "warning")
+            # Only send optional Email OTP if an email provider is configured; never call Twilio SMS during registration
+            if g.notify.has_email_provider:
+                try:
+                    _deliver_otp(user, email, "email", "verify_email")
+                    session["verify_cooldown_email"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
+                except (OtpRateLimitError, NotificationDeliveryError):
+                    pass
+                flash("Account created! Your personal CloudVault workspace is ready (optional Email OTP sent).", "success")
+                return redirect(url_for("verify_contact_page"))
 
-            flash("Account created! Please verify your email and mobile number with the 6-digit OTPs sent.", "success")
-            return redirect(url_for("verify_contact_page"))
+            flash("Account created! Welcome to your CloudVault workspace.", "success")
+            return redirect(url_for("dashboard_page"))
         prefill_email = (request.args.get("email") or "").strip().lower()
         return render_template("auth.html", mode="register", email=prefill_email)
 
@@ -879,8 +885,10 @@ def create_app() -> Flask:
                         info = _deliver_otp(g.user, g.user["phone_number"], "sms", "verify_phone")
                         session["verify_cooldown_phone"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
                         flash(f"6-digit SMS OTP sent to {info['masked_target']} via {info['channel']}.", "success")
-                    except (OtpRateLimitError, NotificationDeliveryError) as exc:
+                    except OtpRateLimitError as exc:
                         flash(str(exc), "warning")
+                    except NotificationDeliveryError:
+                        flash("Optional SMS verification is currently unavailable on this server. You can use Email & Dashboard normally.", "info")
             elif action == "verify_email":
                 code = request.form.get("otp_code", "")
                 ok, msg, _ = verify_otp(g.user["email"], "verify_email", code)
@@ -1120,17 +1128,25 @@ def create_app() -> Flask:
                     flash("Administrator account is inactive.", "error")
                     return render_template("admin_login.html", stage="credentials", email=email), 403
 
-                try:
-                    info = _deliver_otp(user, user["email"], "email", "admin_login")
-                except (OtpRateLimitError, NotificationDeliveryError) as exc:
-                    flash(str(exc), "warning")
-                    return render_template("admin_login.html", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 429 if isinstance(exc, OtpRateLimitError) else 503
+                if _login_requires_email_otp():
+                    try:
+                        info = _deliver_otp(user, user["email"], "email", "admin_login")
+                    except (OtpRateLimitError, NotificationDeliveryError) as exc:
+                        flash(str(exc), "warning")
+                        return render_template("admin_login.html", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 429 if isinstance(exc, OtpRateLimitError) else 503
 
-                session["pending_admin_uid"] = user["user_id"]
-                session["pending_admin_remember"] = remember
-                session["admin_otp_cooldown"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
-                flash(f"Step 2: 6-digit Admin Security OTP sent to {info['masked_target']} via {info['channel']}.", "info")
-                return redirect(url_for("admin_login_page"))
+                    session["pending_admin_uid"] = user["user_id"]
+                    session["pending_admin_remember"] = remember
+                    session["admin_otp_cooldown"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
+                    flash(f"Step 2: 6-digit Admin Security OTP sent to {info['masked_target']} via {info['channel']}.", "info")
+                    return redirect(url_for("admin_login_page"))
+
+                if not any(f["path"] == "/Admin Reports" for f in list_user_folders(user["user_id"], include_admin_folders=True)):
+                    create_folder(user["user_id"], "Admin Reports", "/Admin Reports", "/")
+                _start_user_session(user, portal_mode="admin", remember=remember)
+                log_activity(user["user_id"], "ADMIN_LOGIN", user["email"], "Signed in via verified admin credentials", _client_ip())
+                flash(f"Signed in as Administrator ({user['full_name']}).", "success")
+                return redirect(url_for("admin_dashboard_page"))
 
             elif step == "resend":
                 admin_user = get_user_by_id(pending_uid) if pending_uid else None
@@ -1393,7 +1409,7 @@ def create_app() -> Flask:
         if not user.get("is_active", True):
             return jsonify({"error": "Account suspended by administrator"}), 403
 
-        if user.get("two_factor_enabled"):
+        if user.get("two_factor_enabled") and _login_requires_email_otp():
             try:
                 info = _deliver_otp(user, user["email"], "email", "user_2fa")
             except OtpRateLimitError as exc:
@@ -1445,16 +1461,24 @@ def create_app() -> Flask:
         if not user.get("is_active", True):
             return jsonify({"error": "Administrator account inactive"}), 403
 
-        try:
-            info = _deliver_otp(user, user["email"], "email", "admin_login")
-        except OtpRateLimitError as exc:
-            return jsonify({"error": str(exc), "retry_after": exc.retry_after}), 429
-        except NotificationDeliveryError as exc:
-            return jsonify({"error": str(exc)}), 503
+        if _login_requires_email_otp():
+            try:
+                info = _deliver_otp(user, user["email"], "email", "admin_login")
+            except OtpRateLimitError as exc:
+                return jsonify({"error": str(exc), "retry_after": exc.retry_after}), 429
+            except NotificationDeliveryError as exc:
+                return jsonify({"error": str(exc)}), 503
 
-        session["pending_admin_uid"] = user["user_id"]
-        session["pending_admin_remember"] = remember
-        return jsonify({"otp_required": True, "channel": info["channel"], "masked_target": info["masked_target"]})
+            session["pending_admin_uid"] = user["user_id"]
+            session["pending_admin_remember"] = remember
+            return jsonify({"otp_required": True, "channel": info["channel"], "masked_target": info["masked_target"]})
+
+        if not any(f["path"] == "/Admin Reports" for f in list_user_folders(user["user_id"], include_admin_folders=True)):
+            create_folder(user["user_id"], "Admin Reports", "/Admin Reports", "/")
+        _start_user_session(user, portal_mode="admin", remember=remember)
+        g.user = user
+        log_activity(user["user_id"], "ADMIN_LOGIN", user["email"], "Admin signed in via API credentials", _client_ip())
+        return jsonify({"otp_required": False, "user": _serialize_user(user)})
 
     @app.route("/api/admin/auth/verify-otp", methods=["POST"])
     def api_admin_verify_otp() -> Any:
@@ -3774,7 +3798,7 @@ def create_app() -> Flask:
 
         data = request.get_json(silent=True) or {}
         mode = (data.get("notify_mode") or Config.NOTIFY_MODE or "local_sandbox").strip().lower()
-        if mode not in {"local_sandbox", "aws", "twilio", "fast2sms", "smtp"}:
+        if mode not in {"local_sandbox", "email", "aws", "twilio", "fast2sms", "smtp"}:
             return jsonify({"error": "Invalid notify_mode"}), 400
 
         updates: Dict[str, str] = {"NOTIFY_MODE": mode}

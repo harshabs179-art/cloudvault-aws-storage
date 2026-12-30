@@ -488,6 +488,64 @@ def hydrate_sqlite_from_supabase_rest(sqlite_path: str) -> int:
     return total
 
 
+def fetch_user_from_supabase_rest(sqlite_path: str, *, user_id: str = "", email: str = "") -> bool:
+    """Fetch a single user (+ verification row) from Supabase PostgREST and cache into local SQLite."""
+    if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY or (not user_id and not email):
+        return False
+    url = Config.SUPABASE_URL.rstrip("/")
+    key = Config.SUPABASE_SERVICE_ROLE_KEY
+    if user_id:
+        filt = f"user_id=eq.{urllib.parse.quote(user_id, safe='')}"
+    else:
+        filt = f"email=eq.{urllib.parse.quote(email.strip().lower(), safe='')}"
+    req = urllib.request.Request(
+        f"{url}/rest/v1/users?select=*&{filt}&limit=1",
+        method="GET",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            users = json.loads(resp.read().decode("utf-8", errors="ignore") or "[]")
+        if not isinstance(users, list) or not users:
+            return False
+        u_row = users[0]
+        uid = u_row.get("user_id", "")
+        v_row = None
+        if uid:
+            v_req = urllib.request.Request(
+                f"{url}/rest/v1/user_verification?select=*&user_id=eq.{urllib.parse.quote(uid, safe='')}&limit=1",
+                method="GET",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+            try:
+                with urllib.request.urlopen(v_req, timeout=5) as v_resp:
+                    v_list = json.loads(v_resp.read().decode("utf-8", errors="ignore") or "[]")
+                    if isinstance(v_list, list) and v_list:
+                        v_row = v_list[0]
+            except Exception:
+                v_row = None
+
+        with _REST_SYNC_LOCK:
+            with closing(sqlite3.connect(sqlite_path, timeout=15.0)) as sq_conn:
+                sq_conn.execute("PRAGMA foreign_keys = OFF;")
+                for tbl, row_obj in (("users", u_row), ("user_verification", v_row)):
+                    if not row_obj:
+                        continue
+                    cols_info = sq_conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                    valid_cols = [c[1] for c in cols_info]
+                    row_cols = [c for c in valid_cols if c in row_obj]
+                    if not row_cols:
+                        continue
+                    placeholders = ", ".join(["?"] * len(row_cols))
+                    col_list = ", ".join(row_cols)
+                    sql = f"INSERT OR REPLACE INTO {tbl} ({col_list}) VALUES ({placeholders})"
+                    sq_conn.execute(sql, [row_obj.get(c) for c in row_cols])
+                sq_conn.commit()
+        return True
+    except Exception:
+        return False
+
+
 def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:
     url = Config.SUPABASE_URL
     key = Config.SUPABASE_SERVICE_ROLE_KEY

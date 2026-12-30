@@ -1403,6 +1403,15 @@ def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     _ensure_schema()
     with closing(get_conn()) as conn:
         row = conn.execute(f"{_USER_SELECT} WHERE u.user_id = ?", (user_id,)).fetchone()
+    if not row and Config.get_db_mode() == "supabase_rest" and not _USE_POSTGRES:
+        try:
+            from supabase_service import fetch_user_from_supabase_rest
+
+            if fetch_user_from_supabase_rest(Config.LOCAL_DB_PATH, user_id=user_id):
+                with closing(get_conn()) as conn:
+                    row = conn.execute(f"{_USER_SELECT} WHERE u.user_id = ?", (user_id,)).fetchone()
+        except Exception:
+            pass
     return _row_to_user(row)
 
 
@@ -1410,6 +1419,15 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     _ensure_schema()
     with closing(get_conn()) as conn:
         row = conn.execute(f"{_USER_SELECT} WHERE LOWER(u.email) = ?", (email.strip().lower(),)).fetchone()
+    if not row and Config.get_db_mode() == "supabase_rest" and not _USE_POSTGRES:
+        try:
+            from supabase_service import fetch_user_from_supabase_rest
+
+            if fetch_user_from_supabase_rest(Config.LOCAL_DB_PATH, email=email):
+                with closing(get_conn()) as conn:
+                    row = conn.execute(f"{_USER_SELECT} WHERE LOWER(u.email) = ?", (email.strip().lower(),)).fetchone()
+        except Exception:
+            pass
     return _row_to_user(row)
 
 

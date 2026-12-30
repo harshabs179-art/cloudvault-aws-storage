@@ -46,7 +46,7 @@ class Config:
     IS_VERCEL = IS_VERCEL
     SECRET_KEY = os.environ.get("SECRET_KEY") or _load_or_create_secret_key()
     PERMANENT_SESSION_LIFETIME = timedelta(days=14)
-    SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))  # 30 minutes
+    SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "86400"))  # 24 hours
     SESSION_ABSOLUTE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_ABSOLUTE_TIMEOUT_SECONDS", "86400"))  # 24 hours
     TRASH_RETENTION_DAYS = int(os.environ.get("TRASH_RETENTION_DAYS", "30"))
     BACKUP_INTERVAL_MINUTES = int(os.environ.get("BACKUP_INTERVAL_MINUTES", "60"))
@@ -127,8 +127,8 @@ class Config:
     PAYMENT_RATE_LIMIT_MAX = int(os.environ.get("PAYMENT_RATE_LIMIT_MAX", "20"))
     PAYMENT_RATE_LIMIT_WINDOW = int(os.environ.get("PAYMENT_RATE_LIMIT_WINDOW", "600"))
 
-    # Amazon SES & SNS Notification Settings + Optional Twilio / Fast2SMS / SMTP (Never exposed to frontend)
-    NOTIFY_MODE = os.environ.get("NOTIFY_MODE", "local_sandbox").lower()  # local_sandbox | aws | twilio | fast2sms | smtp
+    # Email & Optional SMS Notification Settings (Never exposed to frontend)
+    NOTIFY_MODE = os.environ.get("NOTIFY_MODE", "local_sandbox").lower()  # local_sandbox | email | smtp | aws | twilio | fast2sms
     SES_SENDER_EMAIL = os.environ.get("SES_SENDER_EMAIL", "").strip()
     SNS_SENDER_ID = os.environ.get("SNS_SENDER_ID", "CloudVault").strip()
     TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()

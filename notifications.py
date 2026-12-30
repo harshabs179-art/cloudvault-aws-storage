@@ -83,10 +83,24 @@ class NotificationService:
         self.use_smtp = bool(Config.SMTP_HOST and Config.SMTP_USER and Config.SMTP_PASSWORD)
 
     @property
+    def has_email_provider(self) -> bool:
+        mode = (Config.NOTIFY_MODE or "local_sandbox").strip().lower()
+        if mode == "local_sandbox":
+            return True
+        if mode == "aws":
+            return bool(self.use_aws and self.ses and Config.SES_SENDER_EMAIL and Config.SES_SENDER_EMAIL != "noreply@yourdomain.com")
+        return bool(
+            self.use_smtp
+            or (self.use_aws and self.ses and Config.SES_SENDER_EMAIL and Config.SES_SENDER_EMAIL != "noreply@yourdomain.com")
+        )
+
+    @property
     def mode(self) -> str:
         mode = (Config.NOTIFY_MODE or "local_sandbox").strip().lower()
         if mode == "aws" and self.use_aws:
             return "aws_ses_sns"
+        if mode in {"email", "smtp"}:
+            return "email_ready" if self.has_email_provider else "email_optional"
         if mode in {"aws", "live", "twilio", "fast2sms", "smtp"}:
             if self.use_aws or self.use_twilio or self.use_fast2sms or self.use_smtp:
                 return "live_gateway"
@@ -129,7 +143,7 @@ class NotificationService:
             except Exception as exc:
                 raise NotificationDeliveryError(f"Amazon SES email delivery failed: {exc}") from exc
 
-        if mode in {"live", "smtp", "twilio", "fast2sms"}:
+        if mode in {"live", "email", "smtp", "twilio", "fast2sms"}:
             if self.use_smtp:
                 try:
                     msg = EmailMessage()
@@ -148,7 +162,7 @@ class NotificationService:
                 raise NotificationDeliveryError(
                     "SMTP credentials (SMTP_HOST, SMTP_USER, SMTP_PASSWORD) missing for live email OTP delivery."
                 )
-            if self.use_aws and self.ses and Config.SES_SENDER_EMAIL:
+            if self.use_aws and self.ses and Config.SES_SENDER_EMAIL and Config.SES_SENDER_EMAIL != "noreply@yourdomain.com":
                 try:
                     self.ses.send_email(
                         Source=Config.SES_SENDER_EMAIL,
@@ -161,15 +175,15 @@ class NotificationService:
                     return {"channel": "SES", "status": "sent", "masked_target": mask_contact(email)}
                 except Exception as exc:
                     raise NotificationDeliveryError(f"Amazon SES email delivery failed: {exc}") from exc
-            if mode == "live":
+            if mode in {"live", "email"}:
                 raise NotificationDeliveryError(
-                    "Live notification mode enabled, but no email gateway (SMTP or Amazon SES) is configured."
+                    "Email OTP provider (SMTP or Amazon SES) is not configured yet."
                 )
             if purpose in {"verify_email", "forgot_password"}:
                 raise NotificationDeliveryError(
-                    "Email OTP gateway (SMTP or Amazon SES) is not configured yet. Use mobile SMS OTP or configure SMTP/SES in Admin Console."
+                    "Email OTP gateway (SMTP or Amazon SES) is not configured yet."
                 )
-            return {"channel": "Email skipped (SMS gateway active)", "status": "skipped", "masked_target": mask_contact(email)}
+            return {"channel": "Email skipped", "status": "skipped", "masked_target": mask_contact(email)}
 
         if mode != "local_sandbox":
             raise NotificationDeliveryError(f"Unsupported NOTIFY_MODE '{mode}' for email OTP delivery.")
