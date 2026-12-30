@@ -1229,6 +1229,123 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.assertEqual(csv_res.status_code, 200)
         self.assertIn("User ID,Full Name,Email", csv_res.get_data(as_text=True))
 
+    def test_14_supabase_storage_engine_and_admin_registry(self) -> None:
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from s3_service import SupabaseStorageEngine
+
+        objects: dict[str, tuple[bytes, str]] = {}
+        buckets: set[str] = {"cloudvault-files"}
+
+        class MockSupabaseStorageHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/storage/v1/bucket/"):
+                    b = self.path.split("/storage/v1/bucket/", 1)[1].split("?")[0]
+                    if b in buckets:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"id": b, "name": b, "public": False}).encode("utf-8"))
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                prefix = "/storage/v1/object/authenticated/"
+                if self.path.startswith(prefix):
+                    rest = self.path[len(prefix):].split("?")[0]
+                    b, obj_path = rest.split("/", 1)
+                    if b in buckets and obj_path in objects:
+                        blob, ct = objects[obj_path]
+                        self.send_response(200)
+                        self.send_header("Content-Type", ct)
+                        self.end_headers()
+                        self.wfile.write(blob)
+                        return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length > 0 else b""
+                if self.path.startswith("/storage/v1/object/sign/"):
+                    rest = self.path[len("/storage/v1/object/sign/"):]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"signedURL": f"/object/sign/{rest}?token=mocktok"}).encode("utf-8"))
+                    return
+                if self.path.startswith("/storage/v1/object/list/"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b"[]")
+                    return
+                if self.path.startswith("/storage/v1/object/"):
+                    rest = self.path[len("/storage/v1/object/"):].split("?")[0]
+                    b, obj_path = rest.split("/", 1)
+                    if b in buckets:
+                        ct = self.headers.get("Content-Type", "application/octet-stream")
+                        objects[obj_path] = (body, ct)
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"Key": f"{b}/{obj_path}"}).encode("utf-8"))
+                        return
+                self.send_response(400)
+                self.end_headers()
+
+            def do_DELETE(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(body.decode("utf-8"))
+                for p in payload.get("prefixes", []):
+                    objects.pop(p, None)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"[]")
+
+        srv = HTTPServer(("127.0.0.1", 0), MockSupabaseStorageHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            sb_url = f"http://127.0.0.1:{srv.server_port}"
+            eng = SupabaseStorageEngine(
+                supabase_url=sb_url,
+                service_role_key="service-role-secret",
+                bucket_name="cloudvault-files",
+                secret_key="cloudvault-unit-test-secret-key",
+            )
+            self.assertEqual(eng.mode, "supabase_storage")
+            put_res = eng.put_object("users/u1/hello.txt", b"supabase-file-bytes", content_type="text/plain")
+            self.assertEqual(put_res.size_bytes, 19)
+            self.assertIn("users/u1/hello.txt", objects)
+
+            fetched, meta = eng.get_object("users/u1/hello.txt", version_id=put_res.version_id)
+            self.assertEqual(fetched, b"supabase-file-bytes")
+            self.assertEqual(meta["content_type"], "text/plain")
+
+            signed = eng.generate_presigned_get_url("users/u1/hello.txt", "hello.txt", expires_in=120)
+            self.assertIn("/storage/v1/object/sign/cloudvault-files/users/u1/hello.txt", signed)
+
+            up_id = eng.initiate_multipart_upload("users/u1/multi.bin", "application/octet-stream")
+            p1 = eng.upload_part("users/u1/multi.bin", up_id, 1, b"part1-")
+            p2 = eng.upload_part("users/u1/multi.bin", up_id, 2, b"part2")
+            mp_res = eng.complete_multipart_upload("users/u1/multi.bin", up_id, [p1, p2])
+            self.assertEqual(mp_res.size_bytes, 11)
+            mp_bytes, _ = eng.get_object("users/u1/multi.bin")
+            self.assertEqual(mp_bytes, b"part1-part2")
+
+            eng.delete_object_completely("users/u1/hello.txt")
+            self.assertNotIn("users/u1/hello.txt", objects)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

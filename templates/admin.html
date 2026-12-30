@@ -331,6 +331,9 @@
                 <button type="button" class="btn btn-cv-glass btn-sm" onclick="syncSupabaseNow()">
                   <i class="bi bi-arrow-repeat me-1"></i>Sync Data to Supabase Now
                 </button>
+                <button type="button" class="btn btn-cv-glass btn-sm" onclick="syncSupabaseStorageNow()">
+                  <i class="bi bi-cloud-upload-fill text-info me-1"></i>Sync Files to Supabase Storage
+                </button>
               </div>
             </form>
           </div>
@@ -372,7 +375,10 @@
       <!-- FILES SECTION -->
       <section id="adm-sec-files" class="glass-card p-4 mb-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <h5 class="fw-bold mb-0"><i class="bi bi-bucket-fill text-purple me-2"></i>Global S3 Bucket Objects</h5>
+          <div>
+            <h5 class="fw-bold mb-0"><i class="bi bi-bucket-fill text-purple me-2"></i>Cloud Storage Objects Registry</h5>
+            <div class="small text-muted-cv">Files are stored in <strong id="admStorageBackendLbl">Supabase Storage</strong> (metadata governance view — not stored in Admin)</div>
+          </div>
           <input type="search" id="admFileSearch" class="form-control form-control-sm cv-input" style="max-width: 260px;" placeholder="Filter by filename, owner, or key..." oninput="renderAdminFiles()" />
         </div>
         <div class="table-responsive">
@@ -382,9 +388,9 @@
                 <th>File Name</th>
                 <th>Owner</th>
                 <th>Size</th>
-                <th>S3 Object Key</th>
+                <th>Storage Bucket &amp; Key</th>
                 <th>Status</th>
-                <th class="text-end">Actions</th>
+                <th class="text-end">Governance</th>
               </tr>
             </thead>
             <tbody id="admFilesBody"></tbody>
@@ -930,24 +936,34 @@
 
   function renderAdminFiles() {
     const q = (document.getElementById('admFileSearch')?.value || '').trim().toLowerCase();
+    const s = adminData?.summary || {};
+    const lbl = document.getElementById('admStorageBackendLbl');
+    if (lbl) {
+      const modeName = s.storage_mode === 'supabase_storage'
+        ? 'Supabase Storage Bucket'
+        : (s.storage_mode === 'aws_s3' ? 'Amazon S3 Bucket' : 'Local S3 Vault');
+      lbl.textContent = `${modeName} (${s.bucket_name || 'cloudvault-files'})`;
+    }
     const filtered = adminData.files.filter(f =>
       !q || f.file_name.toLowerCase().includes(q) || f.owner_email.toLowerCase().includes(q) || f.s3_key.toLowerCase().includes(q)
     );
     const body = document.getElementById('admFilesBody');
     if (!filtered.length) {
-      body.innerHTML = `<tr><td colspan="6" class="text-center text-muted-cv py-3">No matching S3 objects found.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="6" class="text-center text-muted-cv py-3">No matching storage objects found.</td></tr>`;
       return;
     }
+    const activeBucket = s.bucket_name || 'cloudvault-files';
     body.innerHTML = filtered.map(f => `
       <tr>
         <td class="fw-semibold">${esc(f.file_name)}</td>
         <td class="small text-muted-cv">${esc(f.owner_email)}</td>
         <td class="small">${esc(f.size_fmt)}</td>
-        <td class="mono small text-muted-cv text-truncate" style="max-width: 240px;">${esc(f.s3_key)}</td>
+        <td class="mono small text-muted-cv text-truncate" style="max-width: 260px;" title="${esc(f.s3_key)}">
+          <span class="cv-badge cv-badge-cyan me-1">${esc(activeBucket)}</span>${esc(f.s3_key)}
+        </td>
         <td><span class="cv-badge ${f.is_deleted ? 'cv-badge-rose' : 'cv-badge-green'}">${f.is_deleted ? 'Trash' : 'Active'}</span></td>
         <td class="text-end">
           <div class="btn-group btn-group-sm">
-            <button class="btn btn-cv-glass btn-sm" onclick="adminDownloadFile('${f.file_id}')" title="Download"><i class="bi bi-download"></i></button>
             ${f.is_deleted
               ? `<button class="btn btn-cv-glass btn-sm text-success" onclick="adminRestoreFile('${f.file_id}', ${esc(JSON.stringify(f.file_name))})" title="Restore from Trash"><i class="bi bi-arrow-counterclockwise"></i></button>`
               : `<button class="btn btn-cv-glass btn-sm text-warning" onclick="adminTrashFile('${f.file_id}', ${esc(JSON.stringify(f.file_name))})" title="Move to Trash"><i class="bi bi-trash3"></i></button>`}
@@ -1367,11 +1383,12 @@
       }
       if (box) {
         box.innerHTML = `
-          <div><strong>Active Engine:</strong> <span class="mono">${esc(sb.db_mode || 'sqlite')}</span></div>
+          <div><strong>Database Engine:</strong> <span class="mono">${esc(sb.db_mode || 'sqlite')}</span></div>
+          <div><strong>Storage Engine:</strong> <span class="mono">${esc(sb.storage_mode || 'local_s3')}</span> (${esc(sb.storage_bucket || 'cloudvault-files')} • ${sb.storage_ok ? '<span class="text-success">Bucket Ready</span>' : '<span class="text-warning">Needs Sync</span>'})</div>
           <div><strong>Project URL:</strong> <span class="mono">${esc(sb.supabase_url || 'Not set')}</span></div>
           <div><strong>Service Key:</strong> <span class="mono">${esc(sb.service_key_masked || 'Not set')}</span></div>
           <div><strong>Postgres URI:</strong> ${sb.has_db_url ? '<span class="text-success">Configured</span>' : 'Not set (optional)'}</div>
-          <div><strong>Tables Ready:</strong> ${(sb.tables_found || []).length} / 19</div>
+          <div><strong>Tables Ready:</strong> ${(sb.tables_found || []).length} / 20</div>
           ${sb.error ? `<div class="text-danger mt-1">${esc(sb.error)}</div>` : ''}
         `;
       }
@@ -1411,8 +1428,23 @@
       const res = await fetch('/api/admin/supabase/sync', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Sync failed');
-      showToast(`Synced ${data.migrated_rows ?? data.synced_rows ?? 0} records to Supabase!`, 'success');
+      const stMsg = data.storage ? ` + ${data.storage.migrated || 0} storage files synced` : '';
+      showToast(`Synced ${data.migrated_rows ?? data.synced_rows ?? 0} DB records${stMsg} to Supabase!`, 'success');
       loadSupabaseStatus();
+      loadAdminOverview();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function syncSupabaseStorageNow() {
+    try {
+      const res = await fetch('/api/admin/supabase/sync-storage', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Storage sync failed');
+      showToast(`Supabase Storage (${data.bucket}): ${data.migrated || 0} uploaded, ${data.already_in_supabase || 0} already in Supabase.`, 'success');
+      loadSupabaseStatus();
+      loadAdminOverview();
     } catch (err) {
       showToast(err.message, 'error');
     }

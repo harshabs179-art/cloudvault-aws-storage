@@ -496,6 +496,9 @@ def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:
 
     status: Dict[str, Any] = {
         "db_mode": db_mode,
+        "storage_mode": "supabase_storage" if (url and key and Config.STORAGE_MODE != "aws_s3") else Config.STORAGE_MODE,
+        "storage_bucket": Config.SUPABASE_STORAGE_BUCKET,
+        "storage_ok": False,
         "psycopg2_available": PSYCOPG2_AVAILABLE,
         "supabase_url": url,
         "has_service_key": bool(key),
@@ -518,6 +521,16 @@ def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:
             status["tables_missing"] = rest.get("tables_missing", [])
         if not rest.get("ok") and rest.get("error"):
             status["error"] = rest["error"]
+        try:
+            sb_req = urllib.request.Request(
+                f"{url.rstrip('/')}/storage/v1/bucket/{Config.SUPABASE_STORAGE_BUCKET}",
+                method="GET",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+            with urllib.request.urlopen(sb_req, timeout=5) as sb_resp:
+                status["storage_ok"] = sb_resp.status == 200
+        except Exception:
+            status["storage_ok"] = False
 
     if live_check and db_url:
         pg = verify_supabase_postgres(db_url)
@@ -531,3 +544,71 @@ def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:
             status["error"] = (status["error"] + " | " if status["error"] else "") + pg["error"]
 
     return status
+
+
+def migrate_local_vault_to_supabase_storage(
+    file_records: List[Dict[str, Any]],
+    supabase_url: Optional[str] = None,
+    service_role_key: Optional[str] = None,
+    bucket_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Upload any objects present in local storage_vault into Supabase Storage bucket."""
+    from s3_service import LocalS3Engine, SupabaseStorageEngine
+
+    url = (supabase_url or Config.SUPABASE_URL or "").strip().rstrip("/")
+    key = (service_role_key or Config.SUPABASE_SERVICE_ROLE_KEY or "").strip()
+    bucket = (bucket_name or Config.SUPABASE_STORAGE_BUCKET or "cloudvault-files").strip()
+    if not url or not key:
+        return {"ok": False, "migrated": 0, "skipped": 0, "errors": ["Supabase URL or Service Role Key not set"]}
+
+    local = LocalS3Engine(
+        vault_dir=Config.LOCAL_S3_VAULT_DIR,
+        bucket_name=Config.LOCAL_S3_BUCKET,
+        secret_key=Config.SECRET_KEY,
+    )
+    sb = SupabaseStorageEngine(
+        supabase_url=url,
+        service_role_key=key,
+        bucket_name=bucket,
+        secret_key=Config.SECRET_KEY,
+        fallback_vault_dir=Config.LOCAL_S3_VAULT_DIR,
+        fallback_bucket_name=Config.LOCAL_S3_BUCKET,
+    )
+    sb.ensure_bucket_exists()
+
+    migrated = 0
+    already_in_sb = 0
+    missing_local = 0
+    errors: List[str] = []
+    seen_keys: set[str] = set()
+
+    for rec in file_records:
+        s3_key = (rec.get("s3_key") or "").strip()
+        if not s3_key or s3_key in seen_keys:
+            continue
+        seen_keys.add(s3_key)
+        clean_key = sb._clean_key(s3_key)
+        try:
+            sb._download_raw(clean_key)
+            already_in_sb += 1
+            continue
+        except Exception:
+            pass
+        try:
+            data, meta = local.get_object(s3_key)
+            mime = meta.get("content_type") or rec.get("mime_type") or "application/octet-stream"
+            sb._upload_raw(clean_key, data, content_type=mime, upsert=True)
+            migrated += 1
+        except FileNotFoundError:
+            missing_local += 1
+        except Exception as exc:
+            errors.append(f"{s3_key}: {exc}")
+
+    return {
+        "ok": len(errors) == 0,
+        "bucket": bucket,
+        "migrated": migrated,
+        "already_in_supabase": already_in_sb,
+        "missing_local": missing_local,
+        "errors": errors,
+    }

@@ -133,6 +133,7 @@ from s3_service import BOTO3_AVAILABLE, LocalS3Engine, get_s3_engine
 from supabase_service import (
     get_supabase_status,
     load_supabase_schema_sql,
+    migrate_local_vault_to_supabase_storage,
     persist_env_updates,
     sync_sqlite_to_supabase_postgres,
     sync_sqlite_to_supabase_rest,
@@ -3555,8 +3556,8 @@ def create_app() -> Flask:
     # ------------------------------------------------------------------
     @app.route("/api/s3-presigned/put", methods=["PUT"])
     def api_local_s3_presigned_put() -> Any:
-        if not isinstance(g.s3, LocalS3Engine):
-            return jsonify({"error": "Endpoint active only in local_s3 mode"}), 400
+        if not hasattr(g.s3, "verify_presigned_request"):
+            return jsonify({"error": "Endpoint active only when server handles presigned PUTs"}), 400
         args = request.args.to_dict()
         ok, msg = g.s3.verify_presigned_request("PUT", args)
         if not ok:
@@ -3570,8 +3571,8 @@ def create_app() -> Flask:
 
     @app.route("/api/s3-presigned/get", methods=["GET"])
     def api_local_s3_presigned_get() -> Any:
-        if not isinstance(g.s3, LocalS3Engine):
-            return jsonify({"error": "Endpoint active only in local_s3 mode"}), 400
+        if not hasattr(g.s3, "verify_presigned_request"):
+            return jsonify({"error": "Endpoint active only when server handles presigned GETs"}), 400
         args = request.args.to_dict()
         ok, msg = g.s3.verify_presigned_request("GET", args)
         if not ok:
@@ -4257,18 +4258,35 @@ def create_app() -> Flask:
     @admin_api_required
     def api_admin_supabase_sync() -> Any:
         db_url = Config.SUPABASE_DB_URL or (Config.DATABASE_URL if Config.DATABASE_URL.startswith("postgres") else "")
+        storage_sync = migrate_local_vault_to_supabase_storage(list_all_files()) if (Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY) else {"ok": False, "migrated": 0}
         if db_url:
             reconfigure_database_runtime()
             res = sync_sqlite_to_supabase_postgres(db_url)
             if not res.get("ok"):
-                return jsonify({"error": res.get("error", "Postgres sync failed"), "details": res}), 500
-            return jsonify({"ok": True, "mode": "supabase_postgres", **res})
+                return jsonify({"error": res.get("error", "Postgres sync failed"), "details": res, "storage": storage_sync}), 500
+            return jsonify({"ok": True, "mode": "supabase_postgres", "storage": storage_sync, **res})
         if Config.SUPABASE_URL and Config.SUPABASE_SERVICE_ROLE_KEY:
             res = sync_sqlite_to_supabase_rest(Config.SUPABASE_URL, Config.SUPABASE_SERVICE_ROLE_KEY)
             if not res.get("ok"):
-                return jsonify({"error": "; ".join(res.get("errors", [])) or "Supabase REST sync failed", "details": res}), 400
-            return jsonify({"ok": True, "mode": "supabase_rest", **res})
+                return jsonify({"error": "; ".join(res.get("errors", [])) or "Supabase REST sync failed", "details": res, "storage": storage_sync}), 400
+            return jsonify({"ok": True, "mode": "supabase_rest", "storage": storage_sync, **res})
         return jsonify({"error": "Supabase is not configured yet. Provide URL and API key first."}), 400
+
+    @app.route("/api/admin/supabase/sync-storage", methods=["POST"])
+    @admin_api_required
+    def api_admin_supabase_sync_storage() -> Any:
+        if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY:
+            return jsonify({"error": "Supabase URL and Service Role Key must be configured first."}), 400
+        all_files = list_all_files()
+        res = migrate_local_vault_to_supabase_storage(all_files)
+        log_activity(
+            g.user["user_id"],
+            "SUPABASE_STORAGE_SYNC",
+            res.get("bucket", Config.SUPABASE_STORAGE_BUCKET),
+            f"Synced {res.get('migrated', 0)} files to Supabase Storage (already={res.get('already_in_supabase', 0)})",
+            _client_ip(),
+        )
+        return jsonify(res), (200 if res.get("ok") else 500)
 
     @app.route("/api/admin/backups", methods=["GET"])
     @admin_api_required

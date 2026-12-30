@@ -64,6 +64,7 @@ class Config:
         or os.environ.get("SUPABASE_KEY", "").strip()
     )
     SUPABASE_DB_URL = os.environ.get("SUPABASE_DB_URL", "").strip()
+    SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "cloudvault-files").strip() or "cloudvault-files"
     DATABASE_URL = (os.environ.get("DATABASE_URL", "").strip() or SUPABASE_DB_URL)
     _raw_db_path = os.environ.get("LOCAL_DB_PATH", "instance/cloudvault.db")
     if IS_VERCEL and not os.path.isabs(_raw_db_path):
