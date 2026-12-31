@@ -56,6 +56,7 @@ from database import (
     delete_file_record,
     delete_folder_record,
     delete_otp_record,
+    delete_admin_setup_otp,
     delete_share_record,
     delete_user_record,
     find_duplicate_by_hash,
@@ -85,6 +86,7 @@ from database import (
     is_new_device_login,
     is_valid_phone,
     issue_otp,
+    issue_admin_setup_otp,
     list_ai_messages,
     list_all_files,
     list_all_logs,
@@ -125,6 +127,7 @@ from database import (
     upsert_storage_plan,
     verify_database_backup,
     verify_otp,
+    verify_admin_setup_otp,
     verify_password,
     verify_share_password,
 )
@@ -256,13 +259,13 @@ def create_app() -> Flask:
                 user = get_user_by_id(uid)
                 sess_ver = int(session.get("session_version", 1) or 1)
                 if user and user.get("is_active", True) and sess_ver == int(user.get("session_version", 1) or 1):
-                    portal_mode = session.get("portal_mode", "admin" if user.get("is_admin") else "user")
-                    effective_admin = bool(user.get("is_admin", False)) and (portal_mode == "admin")
+                    portal_mode = session.get("portal_mode", "admin" if _is_authorized_main_admin(user) else "user")
+                    effective_admin = _is_authorized_main_admin(user) and (portal_mode == "admin")
                     if user.get("is_admin") and not effective_admin:
                         user = {
                             **user,
-                            "_actual_is_admin": True,
-                            "_actual_role": user.get("role", "System Administrator"),
+                            "_actual_is_admin": _is_authorized_main_admin(user),
+                            "_actual_role": user.get("role", "Main Admin") if _is_authorized_main_admin(user) else "Cloud User",
                             "is_admin": False,
                             "role": "Cloud User",
                             "role_type": "user",
@@ -298,14 +301,26 @@ def create_app() -> Flask:
 
         return wrapper
 
+    def _is_authorized_main_admin(user: Optional[Dict[str, Any]]) -> bool:
+        return bool(
+            user
+            and (user.get("email") or "").strip().lower() == Config.MAIN_ADMIN_EMAIL
+            and bool(user.get("is_admin", False))
+        )
+
+    def _main_admin_setup_available() -> bool:
+        main_u = get_user_by_email(Config.MAIN_ADMIN_EMAIL)
+        return not bool(main_u and main_u.get("is_admin"))
+
     def admin_api_required(fn: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
                 msg = "Admin session expired. Please log in again." if getattr(g, "session_expired", False) else "Admin authentication required."
                 return jsonify({"error": msg, "session_expired": bool(getattr(g, "session_expired", False))}), 401
-            if not g.user.get("is_admin"):
-                return jsonify({"error": "Forbidden: Administrator privileges required."}), 403
+            if not _is_authorized_main_admin(g.user):
+                log_activity(g.user["user_id"], "ADMIN_API_DENIED", request.path, "Unauthorized user blocked from admin API", _client_ip(), "BLOCKED")
+                return jsonify({"error": "Forbidden: Main Administrator privileges required."}), 403
             return fn(*args, **kwargs)
 
         return wrapper
@@ -314,12 +329,17 @@ def create_app() -> Flask:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             if not g.user:
-                msg = "Admin session expired. Please sign in again." if getattr(g, "session_expired", False) else "Please sign in with an administrator account."
+                msg = "Your session expired. Please sign in again." if getattr(g, "session_expired", False) else "Please sign in to continue."
                 flash(msg, "warning")
-                return redirect(url_for("admin_login_page"))
-            if not g.user.get("is_admin"):
-                flash("Access denied: Administrator privileges required.", "error")
-                return redirect(url_for("dashboard_page"))
+                return redirect(url_for("login_page"))
+            if not _is_authorized_main_admin(g.user):
+                log_activity(g.user["user_id"], "ADMIN_ROUTE_DENIED", request.path, "Unauthorized user attempted direct admin console access", _client_ip(), "BLOCKED")
+                return render_template(
+                    "share.html",
+                    error="Access Denied: You do not have permission to access the Main Admin Console.",
+                    share=None,
+                    file=None,
+                ), 403
             return fn(*args, **kwargs)
 
         return wrapper
@@ -760,10 +780,6 @@ def create_app() -> Flask:
                 log_activity(user["user_id"], "LOGIN_FAILED", email, "Invalid password attempt", _client_ip(), "BLOCKED")
                 flash(f"Incorrect password for {email}. Check Caps Lock or click Forgot password?.", "error")
                 return render_template("auth.html", mode="login", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 401
-            if user.get("is_admin") and user["email"].lower() == "admin@cloudvault.io":
-                log_activity(user["user_id"], "USER_LOGIN_REDIRECT_ADMIN", email, "System admin attempted user login portal", _client_ip(), "BLOCKED")
-                flash("System administrator admin@cloudvault.io must sign in through the Admin Login portal with OTP verification.", "warning")
-                return render_template("auth.html", mode="login", stage="credentials", email=email), 403
             if not user.get("is_active", True):
                 flash("This account has been suspended by an administrator.", "error")
                 return render_template("auth.html", mode="login", stage="credentials", email=email), 403
@@ -1089,16 +1105,169 @@ def create_app() -> Flask:
         )
 
     # ------------------------------------------------------------------
-    # Admin Portal Routes (Separate Admin Login + OTP + Admin Console)
+    # Private Admin Portal Routes (Main Admin Login + OTP + One-Time Setup + Console)
     # ------------------------------------------------------------------
+    @app.route("/admin/setup", methods=["GET", "POST"])
+    def admin_setup_page() -> Any:
+        if not _main_admin_setup_available():
+            flash("Main Admin setup is already locked.", "error")
+            return redirect(url_for("login_page")), 403
+
+        existing_acct = get_user_by_email(Config.MAIN_ADMIN_EMAIL)
+        stage = "verify" if session.get("pending_admin_setup_email") else "request"
+        if request.method == "POST":
+            step = request.form.get("step", "send_otp")
+            if step == "cancel":
+                session.pop("pending_admin_setup_email", None)
+                return redirect(url_for("admin_setup_page"))
+
+            if step == "send_otp":
+                email = (request.form.get("email") or "").strip().lower()
+                if email != Config.MAIN_ADMIN_EMAIL:
+                    log_activity(None, "ADMIN_SETUP_DENIED", email, "Unauthorized email attempted one-time admin setup", _client_ip(), "BLOCKED")
+                    flash("Access denied: this email is not authorized for Main Admin setup.", "error")
+                    return render_template("admin_setup.html", stage="request", existing_account=bool(existing_acct)), 403
+                if existing_acct:
+                    pw = request.form.get("password") or ""
+                    if not verify_password(pw, existing_acct["salt"], existing_acct["password_hash"]):
+                        flash("Incorrect existing account password.", "error")
+                        return render_template("admin_setup.html", stage="request", existing_account=True), 401
+                try:
+                    plain_otp = issue_admin_setup_otp(email)
+                    delivery = g.notify.send_email_otp(email, plain_otp, "admin_setup")
+                    if delivery.get("status") == "skipped":
+                        delete_admin_setup_otp()
+                        raise NotificationDeliveryError("Email OTP provider is not configured.")
+                    info = {"masked_target": mask_contact(email), **delivery}
+                except NotificationDeliveryError as exc:
+                    flash(str(exc), "warning")
+                    return render_template("admin_setup.html", stage="request", existing_account=bool(existing_acct)), 503
+                session["pending_admin_setup_email"] = email
+                flash(f"Ownership verification OTP sent to {info['masked_target']}.", "info")
+                return redirect(url_for("admin_setup_page"))
+
+            if step == "complete":
+                setup_email = session.get("pending_admin_setup_email")
+                if setup_email != Config.MAIN_ADMIN_EMAIL:
+                    session.pop("pending_admin_setup_email", None)
+                    return redirect(url_for("admin_setup_page"))
+                code = request.form.get("otp_code", "")
+                ok, msg = verify_admin_setup_otp(setup_email, code)
+                if not ok:
+                    flash(msg, "error")
+                    return render_template(
+                        "admin_setup.html",
+                        stage="verify",
+                        masked_email=mask_contact(setup_email),
+                        existing_account=bool(existing_acct),
+                    ), 401
+                if existing_acct:
+                    existing_acct["is_admin"] = True
+                    existing_acct["role"] = "Main Admin"
+                    existing_acct["email_verified"] = True
+                    admin_user = update_user(existing_acct)
+                else:
+                    full_name = (request.form.get("full_name") or "Main Administrator").strip()
+                    phone_raw = (request.form.get("phone_number") or "").strip()
+                    pw = request.form.get("password") or ""
+                    cpw = request.form.get("confirm_password") or ""
+                    if len(pw) < 8 or pw != cpw:
+                        flash("Password must be at least 8 characters and match confirmation.", "error")
+                        return render_template("admin_setup.html", stage="verify", masked_email=mask_contact(setup_email), existing_account=False), 400
+                    admin_user = create_user(
+                        full_name=full_name,
+                        email=Config.MAIN_ADMIN_EMAIL,
+                        password=pw,
+                        phone_number=phone_raw,
+                        role="Main Admin",
+                        is_admin=True,
+                        email_verified=True,
+                        phone_verified=bool(phone_raw),
+                        two_factor_enabled=True,
+                    )
+                if not any(f["path"] == "/Admin Reports" for f in list_user_folders(admin_user["user_id"], include_admin_folders=True)):
+                    create_folder(admin_user["user_id"], "Admin Reports", "/Admin Reports", "/")
+                session.pop("pending_admin_setup_email", None)
+                _start_user_session(admin_user, portal_mode="admin", remember=True)
+                log_activity(admin_user["user_id"], "MAIN_ADMIN_ACTIVATED", admin_user["email"], "Completed verified one-time Main Admin setup", _client_ip())
+                flash("Main Admin role verified and activated.", "success")
+                return redirect(url_for("admin_dashboard_page"))
+
+        return render_template(
+            "admin_setup.html",
+            stage=stage,
+            masked_email=mask_contact(Config.MAIN_ADMIN_EMAIL) if stage == "verify" else "",
+            existing_account=bool(existing_acct),
+        )
+
+    @app.route("/api/admin/setup", methods=["POST"])
+    def api_admin_setup() -> Any:
+        if not _main_admin_setup_available():
+            return jsonify({"error": "Main Admin setup is already locked."}), 403
+        data = request.get_json(silent=True) or {}
+        step = (data.get("step") or "send_otp").strip().lower()
+        email = (data.get("email") or "").strip().lower()
+        existing_acct = get_user_by_email(Config.MAIN_ADMIN_EMAIL)
+        if step == "send_otp":
+            if email != Config.MAIN_ADMIN_EMAIL:
+                return jsonify({"error": "Access denied: unauthorized account."}), 403
+            if existing_acct:
+                pw = data.get("password") or ""
+                if not verify_password(pw, existing_acct["salt"], existing_acct["password_hash"]):
+                    return jsonify({"error": "Incorrect existing account password."}), 401
+            plain_otp = issue_admin_setup_otp(email)
+            delivery = g.notify.send_email_otp(email, plain_otp, "admin_setup")
+            if delivery.get("status") == "skipped":
+                delete_admin_setup_otp()
+                return jsonify({"error": "Email OTP provider not configured."}), 503
+            session["pending_admin_setup_email"] = email
+            return jsonify({"ok": True, "masked_target": mask_contact(email), "existing_account": bool(existing_acct)})
+        if step == "complete":
+            setup_email = session.get("pending_admin_setup_email") or email
+            if setup_email != Config.MAIN_ADMIN_EMAIL:
+                return jsonify({"error": "Access denied: unauthorized account."}), 403
+            ok, msg = verify_admin_setup_otp(setup_email, str(data.get("otp_code") or ""))
+            if not ok:
+                return jsonify({"error": msg}), 401
+            if existing_acct:
+                existing_acct["is_admin"] = True
+                existing_acct["role"] = "Main Admin"
+                existing_acct["email_verified"] = True
+                admin_user = update_user(existing_acct)
+            else:
+                pw = data.get("password") or ""
+                cpw = data.get("confirm_password") or ""
+                if len(pw) < 8 or pw != cpw:
+                    return jsonify({"error": "Valid strong password (>=8 chars) and confirmation required."}), 400
+                admin_user = create_user(
+                    full_name=(data.get("full_name") or "Main Administrator").strip(),
+                    email=Config.MAIN_ADMIN_EMAIL,
+                    password=pw,
+                    phone_number=(data.get("phone_number") or "").strip(),
+                    role="Main Admin",
+                    is_admin=True,
+                    email_verified=True,
+                    phone_verified=False,
+                    two_factor_enabled=True,
+                )
+            if not any(f["path"] == "/Admin Reports" for f in list_user_folders(admin_user["user_id"], include_admin_folders=True)):
+                create_folder(admin_user["user_id"], "Admin Reports", "/Admin Reports", "/")
+            session.pop("pending_admin_setup_email", None)
+            _start_user_session(admin_user, portal_mode="admin", remember=bool(data.get("remember_me", False)))
+            g.user = admin_user
+            log_activity(admin_user["user_id"], "MAIN_ADMIN_ACTIVATED", admin_user["email"], "Completed verified one-time Main Admin setup via API", _client_ip())
+            return jsonify({"ok": True, "user": _serialize_user(admin_user)}), 201
+        return jsonify({"error": "Unsupported setup step"}), 400
+
     @app.route("/admin/login", methods=["GET", "POST"])
     def admin_login_page() -> Any:
-        if g.user and g.user.get("is_admin"):
+        if g.user and _is_authorized_main_admin(g.user):
             return redirect(url_for("admin_dashboard_page"))
 
         now = time.time()
         pending_uid = session.get("pending_admin_uid")
         stage = "otp" if pending_uid else "credentials"
+        setup_avail = _main_admin_setup_available()
 
         if request.method == "POST":
             step = request.form.get("step", "credentials")
@@ -1112,28 +1281,33 @@ def create_app() -> Flask:
                 email = (request.form.get("email") or "").strip().lower()
                 password = request.form.get("password") or ""
                 remember = bool(request.form.get("remember_me"))
+
+                allowed, retry_after = check_login_rate_limit(f"admin:{email}")
+                if not allowed:
+                    flash(f"Too many failed administrator login attempts. Try again in {retry_after}s.", "error")
+                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 429
+
                 user = get_user_by_email(email)
-                if not user:
-                    flash(f"No administrator account exists for '{email}'. Authorized admin email is admin@cloudvault.io.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 401
+                if email != Config.MAIN_ADMIN_EMAIL or not _is_authorized_main_admin(user):
+                    record_login_attempt(user["user_id"] if user else None, email, _client_ip(), _user_agent(), status="FAILED")
+                    log_activity(user["user_id"] if user else None, "ADMIN_LOGIN_DENIED", email or "unknown", "Unauthorized account attempted private admin login", _client_ip(), "BLOCKED")
+                    flash("Access denied: unauthorized account or invalid administrator credentials.", "error")
+                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 403
                 if not verify_password(password, user["salt"], user["password_hash"]):
+                    record_login_attempt(user["user_id"], email, _client_ip(), _user_agent(), status="FAILED")
                     log_activity(user["user_id"], "ADMIN_LOGIN_FAILED", email, "Invalid admin password", _client_ip(), "BLOCKED")
-                    flash(f"Incorrect administrator password for {email}. Use the eye button to verify what you typed.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 401
-                if not user.get("is_admin"):
-                    log_activity(user["user_id"], "ADMIN_LOGIN_DENIED", email, "Non-admin attempted admin login", _client_ip(), "BLOCKED")
-                    flash("Access denied: this account does not have administrator privileges.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email), 403
+                    flash("Invalid administrator credentials.", "error")
+                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 401
                 if not user.get("is_active", True):
                     flash("Administrator account is inactive.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email), 403
+                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 403
 
                 if _login_requires_email_otp():
                     try:
                         info = _deliver_otp(user, user["email"], "email", "admin_login")
                     except (OtpRateLimitError, NotificationDeliveryError) as exc:
                         flash(str(exc), "warning")
-                        return render_template("admin_login.html", stage="credentials", email=email, sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox")), 429 if isinstance(exc, OtpRateLimitError) else 503
+                        return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 429 if isinstance(exc, OtpRateLimitError) else 503
 
                     session["pending_admin_uid"] = user["user_id"]
                     session["pending_admin_remember"] = remember
@@ -1144,13 +1318,14 @@ def create_app() -> Flask:
                 if not any(f["path"] == "/Admin Reports" for f in list_user_folders(user["user_id"], include_admin_folders=True)):
                     create_folder(user["user_id"], "Admin Reports", "/Admin Reports", "/")
                 _start_user_session(user, portal_mode="admin", remember=remember)
+                record_login_attempt(user["user_id"], user["email"], _client_ip(), _user_agent(), status="SUCCESS", is_suspicious=False)
                 log_activity(user["user_id"], "ADMIN_LOGIN", user["email"], "Signed in via verified admin credentials", _client_ip())
                 flash(f"Signed in as Administrator ({user['full_name']}).", "success")
                 return redirect(url_for("admin_dashboard_page"))
 
             elif step == "resend":
                 admin_user = get_user_by_id(pending_uid) if pending_uid else None
-                if not admin_user or not admin_user.get("is_admin"):
+                if not _is_authorized_main_admin(admin_user):
                     session.pop("pending_admin_uid", None)
                     flash("Admin login session expired. Please sign in again.", "error")
                     return redirect(url_for("admin_login_page"))
@@ -1164,7 +1339,7 @@ def create_app() -> Flask:
 
             elif step == "verify_otp":
                 admin_user = get_user_by_id(pending_uid) if pending_uid else None
-                if not admin_user or not admin_user.get("is_admin"):
+                if not _is_authorized_main_admin(admin_user):
                     session.pop("pending_admin_uid", None)
                     flash("Admin login session expired. Please sign in again.", "error")
                     return redirect(url_for("admin_login_page"))
@@ -1189,6 +1364,7 @@ def create_app() -> Flask:
                 if not any(f["path"] == "/Admin Reports" for f in list_user_folders(admin_user["user_id"], include_admin_folders=True)):
                     create_folder(admin_user["user_id"], "Admin Reports", "/Admin Reports", "/")
                 _start_user_session(admin_user, portal_mode="admin", remember=remember)
+                record_login_attempt(admin_user["user_id"], admin_user["email"], _client_ip(), _user_agent(), status="SUCCESS", is_suspicious=False)
                 log_activity(admin_user["user_id"], "ADMIN_LOGIN", admin_user["email"], "Signed in with password + 6-digit OTP", _client_ip())
                 flash(f"Signed in as Administrator ({admin_user['full_name']}).", "success")
                 return redirect(url_for("admin_dashboard_page"))
@@ -1203,6 +1379,7 @@ def create_app() -> Flask:
             masked_email=masked,
             cooldown=max(0, int(session.get("admin_otp_cooldown", 0) - now)),
             sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox"),
+            setup_available=setup_avail,
         )
 
     @app.route("/admin")
@@ -1372,12 +1549,11 @@ def create_app() -> Flask:
         if not email or not _is_valid_email(email):
             return jsonify({"valid": False, "registered": False, "is_admin": False, "email": email}), 400
         user = get_user_by_email(email)
-        is_system_only_admin = bool(user and user.get("is_admin") and email == "admin@cloudvault.io")
         return jsonify({
             "valid": True,
             "registered": bool(user),
-            "is_admin": is_system_only_admin,
-            "dual_portal": bool(user and user.get("is_admin") and email != "admin@cloudvault.io"),
+            "is_admin": False,
+            "dual_portal": False,
             "email": email,
         })
 
@@ -1404,8 +1580,6 @@ def create_app() -> Flask:
             record_login_attempt(user["user_id"], email, _client_ip(), _user_agent(), status="FAILED")
             log_activity(user["user_id"], "LOGIN_FAILED", email, "Invalid credentials via API", _client_ip(), "BLOCKED")
             return jsonify({"error": "Invalid email or password", "registered": True}), 401
-        if user.get("is_admin") and email == "admin@cloudvault.io":
-            return jsonify({"error": "System administrator must sign in via /api/admin/auth/login with OTP verification"}), 403
         if not user.get("is_active", True):
             return jsonify({"error": "Account suspended by administrator"}), 403
 
@@ -1450,14 +1624,22 @@ def create_app() -> Flask:
         password = data.get("password") or ""
         remember = bool(data.get("remember_me", False))
 
+        allowed, retry_after = check_login_rate_limit(f"admin:{email}")
+        if not allowed:
+            return jsonify({"error": f"Too many failed administrator login attempts. Try again in {retry_after}s.", "retry_after": retry_after}), 429
+
         user = get_user_by_email(email)
-        if not user or not verify_password(password, user["salt"], user["password_hash"]):
+        if email != Config.MAIN_ADMIN_EMAIL or not _is_authorized_main_admin(user):
             if user:
-                log_activity(user["user_id"], "ADMIN_LOGIN_FAILED", email, "Invalid admin password via API", _client_ip(), "BLOCKED")
+                record_login_attempt(user["user_id"], email, _client_ip(), _user_agent(), status="FAILED")
+                log_activity(user["user_id"], "ADMIN_LOGIN_DENIED", email, "Non-authorized account attempted admin API login", _client_ip(), "BLOCKED")
+            else:
+                record_login_attempt(None, email, _client_ip(), _user_agent(), status="FAILED")
+            return jsonify({"error": "Forbidden: unauthorized account"}), 403
+        if not verify_password(password, user["salt"], user["password_hash"]):
+            record_login_attempt(user["user_id"], email, _client_ip(), _user_agent(), status="FAILED")
+            log_activity(user["user_id"], "ADMIN_LOGIN_FAILED", email, "Invalid admin password via API", _client_ip(), "BLOCKED")
             return jsonify({"error": "Invalid administrator credentials"}), 401
-        if not user.get("is_admin"):
-            log_activity(user["user_id"], "ADMIN_LOGIN_DENIED", email, "Non-admin attempted admin API login", _client_ip(), "BLOCKED")
-            return jsonify({"error": "Administrator privileges required"}), 403
         if not user.get("is_active", True):
             return jsonify({"error": "Administrator account inactive"}), 403
 
@@ -1486,7 +1668,7 @@ def create_app() -> Flask:
         if not pending_uid:
             return jsonify({"error": "No pending admin login session"}), 400
         admin_user = get_user_by_id(pending_uid)
-        if not admin_user or not admin_user.get("is_admin"):
+        if not _is_authorized_main_admin(admin_user):
             return jsonify({"error": "Invalid admin session"}), 403
 
         data = request.get_json(silent=True) or {}
@@ -4050,7 +4232,8 @@ def create_app() -> Flask:
         email = (data.get("email") or "").strip().lower()
         phone_number = normalize_phone(data.get("phone_number") or "")
         password = data.get("password") or ""
-        is_admin = bool(data.get("is_admin", False))
+        if data.get("is_admin"):
+            return jsonify({"error": "Administrator role is restricted to the authorized Main Admin account only."}), 403
         if len(full_name) < 2 or not _is_valid_email(email) or len(password) < 8:
             return jsonify({"error": "Valid name, email, and password (8+ chars) required"}), 400
         if phone_number and not is_valid_phone(phone_number):
@@ -4064,13 +4247,13 @@ def create_app() -> Flask:
             email=email,
             password=password,
             phone_number=phone_number,
-            role="System Admin" if is_admin else "Cloud User",
-            is_admin=is_admin,
+            role="Cloud User",
+            is_admin=False,
             email_verified=True,
             phone_verified=bool(phone_number),
         )
         create_folder(new_u["user_id"], "My Documents", "/My Documents", "/")
-        log_activity(g.user["user_id"], "ADMIN_USER_CREATED", email, f"Created {'Admin' if is_admin else 'User'} account", _client_ip())
+        log_activity(g.user["user_id"], "ADMIN_USER_CREATED", email, "Created Cloud User account", _client_ip())
         return jsonify({"ok": True, "user_id": new_u["user_id"]}), 201
 
     @app.route("/api/admin/users/<user_id>", methods=["PATCH"])
@@ -4094,12 +4277,7 @@ def create_app() -> Flask:
             target["is_active"] = new_active
 
         if "is_admin" in data:
-            new_admin = bool(data["is_admin"])
-            if user_id == g.user["user_id"] and not new_admin:
-                return jsonify({"error": "Cannot revoke your own administrator privileges"}), 400
-            target["is_admin"] = new_admin
-            if new_admin and target.get("role") == "Cloud User":
-                target["role"] = "System Admin"
+            return jsonify({"error": "Main Admin role cannot be assigned or revoked for other accounts."}), 403
 
         update_user(target)
         log_activity(

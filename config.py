@@ -122,7 +122,9 @@ class Config:
     RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "").strip()
     RAZORPAY_MERCHANT_NAME = os.environ.get("RAZORPAY_MERCHANT_NAME", "CloudVault Storage Technologies").strip()
     RAZORPAY_MERCHANT_UPI_VPA = os.environ.get("RAZORPAY_MERCHANT_UPI_VPA", "").strip()
-    OWNER_CONTACT_EMAIL = os.environ.get("OWNER_CONTACT_EMAIL", "admin@cloudvault.io").strip()
+    MAIN_ADMIN_EMAIL = os.environ.get("MAIN_ADMIN_EMAIL", "harshabs179@gmail.com").strip().lower() or "harshabs179@gmail.com"
+    PRIVATE_ADMIN_LOGIN_PATH = "/admin/login"
+    OWNER_CONTACT_EMAIL = os.environ.get("OWNER_CONTACT_EMAIL", MAIN_ADMIN_EMAIL).strip()
     OWNER_CONTACT_PHONE = os.environ.get("OWNER_CONTACT_PHONE", "+919900000001").strip()
     PAYMENT_RATE_LIMIT_MAX = int(os.environ.get("PAYMENT_RATE_LIMIT_MAX", "20"))
     PAYMENT_RATE_LIMIT_WINDOW = int(os.environ.get("PAYMENT_RATE_LIMIT_WINDOW", "600"))

@@ -8,7 +8,6 @@
       <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span> <span class="cv-badge cv-badge-amber ms-1">Admin</span></span>
     </a>
     <div class="d-flex flex-wrap gap-2 align-items-center">
-      <a href="{{ url_for('login_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-person me-1"></i>User<span class="d-none d-sm-inline"> Login</span></a>
       <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
       <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" aria-label="Toggle theme">
         <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
@@ -68,28 +67,23 @@
 
         {% else %}
         <h3 class="fw-bold mb-1">Administrator Sign In</h3>
-        <p class="text-muted-cv small mb-4">Authorized administrators only. Secure password verification with optional Email OTP when configured.</p>
+        <p class="text-muted-cv small mb-4">Private Main Admin console. Authorized administrator credentials and ownership verification required.</p>
 
         <form method="post" action="{{ url_for('admin_login_page') }}" class="d-grid gap-3">
           <input type="hidden" name="step" value="credentials" />
           <div>
             <label class="form-label small fw-semibold">Administrator Email</label>
-            <input type="email" name="email" class="form-control cv-input" value="{{ email|default('') }}" placeholder="admin@cloudvault.io" required />
+            <input type="email" name="email" class="form-control cv-input" value="{{ email|default('') }}" placeholder="Enter authorized admin email" autocomplete="email" required />
           </div>
           <div>
             <label class="form-label small fw-semibold">Password</label>
             <div class="input-group">
-              <input type="password" name="password" id="adminPasswordInput" class="form-control cv-input" placeholder="Enter administrator password" required />
+              <input type="password" name="password" id="adminPasswordInput" class="form-control cv-input" placeholder="Enter administrator password" autocomplete="current-password" required />
               <button type="button" class="btn btn-cv-glass px-3" onclick="togglePasswordField('adminPasswordInput', this)" title="Show or hide password" aria-label="Toggle password visibility">
                 <i class="bi bi-eye"></i>
               </button>
             </div>
           </div>
-          {% if sandbox_mode %}
-          <div class="small p-2 rounded-3 text-muted-cv" style="background: rgba(148,163,184,0.08); border: 1px solid var(--border-glass);">
-            <i class="bi bi-info-circle text-info me-1"></i>Authorized admins: <code class="text-info">admin@cloudvault.io</code> or <code class="text-info">harshabs179@gmail.com</code> (6-digit OTP is logged to <code>instance/otp_sandbox.log</code>).
-          </div>
-          {% endif %}
           <div class="form-check">
             <input class="form-check-input" type="checkbox" name="remember_me" id="adminRememberMe" checked />
             <label class="form-check-label small text-muted-cv" for="adminRememberMe">Keep admin session active</label>
@@ -97,6 +91,11 @@
           <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
             <i class="bi bi-shield-lock-fill me-2"></i>Sign In to Admin Console
           </button>
+          {% if setup_available %}
+          <a href="{{ url_for('admin_setup_page') }}" class="btn btn-cv-glass btn-sm text-center fw-semibold">
+            <i class="bi bi-key-fill text-warning me-1"></i>Complete One-Time Main Admin Setup
+          </a>
+          {% endif %}
         </form>
         {% endif %}
       </div>

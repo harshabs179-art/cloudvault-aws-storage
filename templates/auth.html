@@ -8,9 +8,6 @@
       <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span></span>
     </a>
     <div class="d-flex flex-wrap gap-2 align-items-center">
-      <a href="{{ url_for('admin_login_page') }}" class="btn btn-cv-glass btn-sm" style="border-color: rgba(245, 158, 11, 0.45);">
-        <i class="bi bi-shield-lock text-warning me-1"></i>Admin<span class="d-none d-sm-inline"> Login</span>
-      </a>
       <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
       <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" aria-label="Toggle theme">
         <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
@@ -101,12 +98,6 @@
           </a>
         </form>
         {% endif %}
-
-        <div class="text-center mt-4 pt-3 border-top" style="border-color: var(--border-glass) !important;">
-          <a href="{{ url_for('admin_login_page') }}" class="small text-decoration-none text-muted-cv">
-            <i class="bi bi-shield-lock me-1 text-warning"></i>System Administrator? <span class="gradient-text fw-semibold">Go to Admin Login</span>
-          </a>
-        </div>
 
         {% else %}
         <h3 class="fw-bold mb-1">Create CloudVault Account</h3>
@@ -243,14 +234,6 @@
               <span><i class="bi bi-person-x-fill me-1"></i><strong>${escapeAuthHtml(clean)}</strong> is not registered. Only registered emails can sign in.</span>
               <div class="d-flex flex-wrap gap-1">${fixBtn}<a href="/register?email=${encodeURIComponent(clean)}" class="btn btn-cv-primary btn-sm fw-semibold">Create Account</a></div>
             </div>`;
-        } else if (data.is_admin) {
-          loginStatusEl.innerHTML = `
-            <div class="alert alert-info py-2 px-3 rounded-3 small mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
-              <span><i class="bi bi-shield-lock-fill me-1"></i>Administrator account detected. Sign in via Admin Login.</span>
-              <a href="/admin/login" class="btn btn-cv-glass btn-sm fw-semibold">Go to Admin Login</a>
-            </div>`;
-        } else if (data.dual_portal) {
-          loginStatusEl.innerHTML = `<div class="small text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Registered CloudVault account verified (User Drive mode; <a href="/admin/login" class="text-info text-decoration-underline">Admin Login</a> also enabled).</div>`;
         } else {
           loginStatusEl.innerHTML = `<div class="small text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Registered CloudVault account verified.</div>`;
         }

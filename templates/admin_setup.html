@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}One-Time Main Admin Setup – CloudVault{% endblock %}
+{% block body %}
+<div class="container py-3 py-md-4 px-3 min-vh-100 d-flex flex-column justify-content-between">
+  <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+    <a href="{{ url_for('landing_page') }}" class="d-flex align-items-center gap-2 text-decoration-none">
+      <span class="brand-mark"><i class="bi bi-shield-lock-fill fs-5"></i></span>
+      <span class="fw-bold fs-4" style="color: var(--text-main);">Cloud<span class="gradient-text">Vault</span> <span class="cv-badge cv-badge-amber ms-1">Setup</span></span>
+    </a>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <a href="{{ url_for('landing_page') }}" class="btn btn-cv-glass btn-sm"><i class="bi bi-arrow-left me-1"></i>Home</a>
+      <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" aria-label="Toggle theme">
+        <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
+      </button>
+    </div>
+  </header>
+
+  <div class="row justify-content-center align-items-center my-3 my-md-4">
+    <div class="col-12 col-sm-10 col-md-8 col-lg-5">
+      <div class="glass-card p-3 p-sm-4 p-md-5" style="border-color: rgba(245, 158, 11, 0.35);">
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span class="cv-badge cv-badge-amber"><i class="bi bi-key-fill"></i> One-Time Main Admin Setup</span>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for cat, msg in messages %}
+              <div class="alert alert-{{ 'danger' if cat == 'error' else ('warning' if cat == 'warning' else ('success' if cat == 'success' else 'info')) }} py-2 px-3 rounded-3 small fw-semibold border-0" role="alert">
+                {{ msg }}
+              </div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        {% if stage == 'verify' %}
+        <h3 class="fw-bold mb-1">Verify Ownership &amp; Activate</h3>
+        <p class="text-muted-cv small mb-3">
+          Enter the 6-digit verification code sent to <strong class="mono">{{ masked_email }}</strong>
+          {% if existing_account %}to confirm ownership and assign the Main Admin role.{% else %}to create and activate your private Main Admin account.{% endif %}
+        </p>
+
+        <form method="post" action="{{ url_for('admin_setup_page') }}" class="d-grid gap-3">
+          <input type="hidden" name="step" value="complete" />
+          <div>
+            <label class="form-label small fw-semibold">6-Digit Ownership OTP</label>
+            <input type="text" name="otp_code" class="form-control cv-input mono text-center fs-4" maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="000000" required autofocus />
+          </div>
+          {% if not existing_account %}
+          <div>
+            <label class="form-label small fw-semibold">Full Name</label>
+            <input type="text" name="full_name" class="form-control cv-input" value="Main Administrator" required minlength="2" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Mobile Number (optional)</label>
+            <input type="tel" name="phone_number" class="form-control cv-input" placeholder="+919876543210" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Create Strong Password (min 8 chars)</label>
+            <input type="password" name="password" class="form-control cv-input" placeholder="Choose strong password" required minlength="8" autocomplete="new-password" />
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Confirm Password</label>
+            <input type="password" name="confirm_password" class="form-control cv-input" placeholder="Repeat password" required minlength="8" autocomplete="new-password" />
+          </div>
+          {% endif %}
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-shield-check me-2"></i>Verify &amp; Activate Main Admin
+          </button>
+        </form>
+
+        <form method="post" action="{{ url_for('admin_setup_page') }}" class="mt-2">
+          <input type="hidden" name="step" value="cancel" />
+          <button type="submit" class="btn btn-cv-glass btn-sm w-100">Cancel Setup</button>
+        </form>
+
+        {% else %}
+        <h3 class="fw-bold mb-1">Claim Main Admin Role</h3>
+        <p class="text-muted-cv small mb-4">
+          One-time setup locks permanently once completed. Only the authorized Main Admin email can complete ownership verification.
+        </p>
+
+        <form method="post" action="{{ url_for('admin_setup_page') }}" class="d-grid gap-3">
+          <input type="hidden" name="step" value="send_otp" />
+          <div>
+            <label class="form-label small fw-semibold">Main Admin Email</label>
+            <input type="email" name="email" class="form-control cv-input" placeholder="Enter authorized Main Admin email" required />
+          </div>
+          {% if existing_account %}
+          <div>
+            <label class="form-label small fw-semibold">Verify Existing Account Password</label>
+            <input type="password" name="password" class="form-control cv-input" placeholder="Enter your account password" required autocomplete="current-password" />
+          </div>
+          {% endif %}
+          <button type="submit" class="btn btn-cv-primary py-2.5 fw-bold">
+            <i class="bi bi-envelope-check-fill me-2"></i>Send 6-Digit Ownership OTP
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <footer class="text-center small text-muted-cv py-2">
+    Protected by Single Main Admin Policy &amp; Ownership OTP Verification
+  </footer>
+</div>
+{% endblock %}

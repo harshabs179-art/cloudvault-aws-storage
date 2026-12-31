@@ -1282,14 +1282,18 @@ def _row_to_user(row: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
     d = dict(row)
-    is_admin = d.get("role_name") == "admin"
+    clean_email = (d.get("email") or "").strip().lower()
+    is_admin = (d.get("role_name") == "admin") and (clean_email == Config.MAIN_ADMIN_EMAIL)
+    role_label = d.get("role_label", "Cloud User")
+    if not is_admin and "admin" in str(role_label).lower():
+        role_label = "Cloud User"
     return {
         "user_id": d["user_id"],
         "full_name": d["full_name"],
         "email": d["email"],
         "phone_number": d.get("phone_number") or "",
-        "role": d.get("role_label", "Cloud User"),
-        "role_type": d.get("role_name", "user"),
+        "role": role_label,
+        "role_type": "admin" if is_admin else "user",
         "is_admin": is_admin,
         "is_active": bool(d.get("is_active", 1)),
         "email_verified": bool(d.get("email_verified", 0)),
@@ -1373,7 +1377,10 @@ def create_user(
     salt, pw_hash = hash_password(password)
     norm_phone = normalize_phone(phone_number)
     now = time.time()
-    role_id = 1 if is_admin else 2
+    clean_email = email.strip().lower()
+    allowed_admin = bool(is_admin) and (clean_email == Config.MAIN_ADMIN_EMAIL)
+    role_id = 1 if allowed_admin else 2
+    effective_role = "Main Admin" if allowed_admin else ("Cloud User" if is_admin else role)
     s3_prefix = f"users/{user_id}/"
     with closing(get_conn()) as conn:
         conn.execute(
@@ -1384,8 +1391,8 @@ def create_user(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'dark', ?)
             """,
             (
-                user_id, role_id, full_name.strip(), email.strip().lower(), norm_phone,
-                role, pw_hash, salt, s3_prefix, Config.DEFAULT_USER_QUOTA_BYTES, now,
+                user_id, role_id, full_name.strip(), clean_email, norm_phone,
+                effective_role, pw_hash, salt, s3_prefix, Config.DEFAULT_USER_QUOTA_BYTES, now,
             ),
         )
         conn.execute(
@@ -1450,7 +1457,12 @@ def get_user_by_identifier(identifier: str) -> Optional[Dict[str, Any]]:
 
 def update_user(user: Dict[str, Any]) -> Dict[str, Any]:
     _ensure_schema()
-    role_id = 1 if user.get("is_admin") else 2
+    clean_email = (user.get("email") or "").strip().lower()
+    allowed_admin = bool(user.get("is_admin")) and (clean_email == Config.MAIN_ADMIN_EMAIL)
+    role_id = 1 if allowed_admin else 2
+    effective_role = user.get("role", "Cloud User")
+    if not allowed_admin and "admin" in str(effective_role).lower():
+        effective_role = "Cloud User"
     now = time.time()
     with closing(get_conn()) as conn:
         conn.execute(
@@ -1464,7 +1476,7 @@ def update_user(user: Dict[str, Any]) -> Dict[str, Any]:
                 role_id,
                 user["full_name"],
                 normalize_phone(user.get("phone_number", "")),
-                user.get("role", "Cloud User"),
+                effective_role,
                 user["password_hash"],
                 user["salt"],
                 int(user.get("storage_quota_bytes", Config.DEFAULT_USER_QUOTA_BYTES)),
@@ -2047,6 +2059,78 @@ def delete_otp_record(otp_id: str) -> None:
         conn.commit()
 
 
+def issue_admin_setup_otp(target_email: str) -> str:
+    """Issue a hashed 6-digit OTP for one-time Main Admin setup stored in system_settings (pre-user safe)."""
+    now = time.time()
+    norm = target_email.strip().lower()
+    plain_otp = f"{secrets.randbelow(1_000_000):06d}"
+    salt = secrets.token_hex(8)
+    payload = {
+        "target": norm,
+        "salt": salt,
+        "otp_hash": _hash_otp_code(plain_otp, salt),
+        "attempts": 0,
+        "max_attempts": Config.OTP_MAX_ATTEMPTS,
+        "created_at": now,
+        "expires_at": now + Config.OTP_EXPIRY_SECONDS,
+    }
+    with closing(get_conn()) as conn:
+        conn.execute(
+            """
+            INSERT INTO system_settings (key, value, updated_at)
+            VALUES ('pending_admin_setup_otp', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (json.dumps(payload), now),
+        )
+        conn.commit()
+    return plain_otp
+
+
+def verify_admin_setup_otp(target_email: str, submitted_code: str) -> tuple[bool, str]:
+    now = time.time()
+    norm = target_email.strip().lower()
+    code = (submitted_code or "").strip()
+    if not re.match(r"^\d{6}$", code):
+        return False, "Please enter a valid 6-digit numeric OTP."
+    with closing(get_conn()) as conn:
+        row = conn.execute("SELECT value FROM system_settings WHERE key = 'pending_admin_setup_otp'").fetchone()
+        if not row:
+            return False, "No active setup OTP found. Please request a new code."
+        try:
+            rec = json.loads(row["value"])
+        except Exception:
+            return False, "Invalid setup OTP state."
+        if rec.get("target") != norm:
+            return False, "Setup OTP target mismatch."
+        if float(rec.get("expires_at", 0)) < now:
+            conn.execute("DELETE FROM system_settings WHERE key = 'pending_admin_setup_otp'")
+            conn.commit()
+            return False, "This setup OTP has expired. Please request a new code."
+        attempts = int(rec.get("attempts", 0))
+        max_attempts = int(rec.get("max_attempts", Config.OTP_MAX_ATTEMPTS))
+        if attempts >= max_attempts:
+            return False, "Maximum OTP verification attempts exceeded. Request a new setup code."
+        if not hmac.compare_digest(_hash_otp_code(code, rec["salt"]), rec["otp_hash"]):
+            rec["attempts"] = attempts + 1
+            conn.execute(
+                "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = 'pending_admin_setup_otp'",
+                (json.dumps(rec), now),
+            )
+            conn.commit()
+            rem = max(0, max_attempts - rec["attempts"])
+            return False, f"Invalid setup OTP code. {rem} attempt(s) remaining."
+        conn.execute("DELETE FROM system_settings WHERE key = 'pending_admin_setup_otp'")
+        conn.commit()
+    return True, "Setup OTP verified."
+
+
+def delete_admin_setup_otp() -> None:
+    with closing(get_conn()) as conn:
+        conn.execute("DELETE FROM system_settings WHERE key = 'pending_admin_setup_otp'")
+        conn.commit()
+
+
 def mark_latest_otp_verified(target: str, purpose: str) -> None:
     """Mark the latest active local OTP record as verified (used alongside Twilio Verify)."""
     now = time.time()
@@ -2203,7 +2287,7 @@ def sanitize_log_text(text: str) -> str:
 
 
 def log_activity(
-    owner_id: str,
+    owner_id: Optional[str],
     action: str,
     target_name: str,
     details: str = "",
@@ -2212,6 +2296,7 @@ def log_activity(
 ) -> Dict[str, Any]:
     log_id = f"log_{int(time.time() * 1000)}_{secrets.token_hex(4)}"
     now = time.time()
+    clean_owner = (owner_id or "").strip() or "system_anon"
     clean_target = sanitize_log_text(target_name)
     clean_details = sanitize_log_text(details)
     with closing(get_conn()) as conn:
@@ -2220,12 +2305,12 @@ def log_activity(
             INSERT INTO audit_logs (log_id, owner_id, action, target_name, details, ip_address, status, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (log_id, owner_id, action, clean_target, clean_details, ip_address, status, now),
+            (log_id, clean_owner, action, clean_target, clean_details, ip_address, status, now),
         )
         conn.commit()
     return {
         "log_id": log_id,
-        "owner_id": owner_id,
+        "owner_id": clean_owner,
         "action": action,
         "target_name": clean_target,
         "details": clean_details,
@@ -3082,25 +3167,22 @@ def _build_sample_pdf_bytes() -> bytes:
 
 
 def ensure_admin_seeded() -> None:
-    existing_admin = get_user_by_email("admin@cloudvault.io")
-    if existing_admin:
-        folders = list_user_folders(existing_admin["user_id"], include_admin_folders=True)
+    """Enforce single Main Admin policy for Config.MAIN_ADMIN_EMAIL without hardcoded credentials."""
+    with closing(get_conn()) as conn:
+        conn.execute(
+            "UPDATE users SET role_id = 2, role_label = 'Cloud User' WHERE LOWER(email) != ? AND role_id = 1",
+            (Config.MAIN_ADMIN_EMAIL,),
+        )
+        conn.commit()
+    existing_main = get_user_by_email(Config.MAIN_ADMIN_EMAIL)
+    if existing_main and (existing_main.get("is_admin") or existing_main.get("email_verified")):
+        if not existing_main.get("is_admin"):
+            existing_main["is_admin"] = True
+            existing_main["role"] = "Main Admin"
+            update_user(existing_main)
+        folders = list_user_folders(existing_main["user_id"], include_admin_folders=True)
         if not any(is_restricted_admin_folder_path(f.get("path", "")) for f in folders):
-            create_folder(existing_admin["user_id"], "Admin Reports", "/Admin Reports", "/")
-        return
-    admin_user = create_user(
-        full_name="CloudVault Administrator",
-        email="admin@cloudvault.io",
-        password="Admin@2026",
-        phone_number="+919900000001",
-        role="System Admin",
-        is_admin=True,
-        email_verified=True,
-        phone_verified=True,
-        two_factor_enabled=True,
-    )
-    create_folder(admin_user["user_id"], "Admin Reports", "/Admin Reports", "/")
-    log_activity(admin_user["user_id"], "ADMIN_SEEDED", admin_user["email"], "Provisioned system administrator account")
+            create_folder(existing_main["user_id"], "Admin Reports", "/Admin Reports", "/")
 
 
 def init_db_and_seed() -> None:

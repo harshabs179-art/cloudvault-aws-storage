@@ -39,9 +39,6 @@
             <i class="bi bi-box-arrow-right me-1"></i>Logout
           </a>
         {% else %}
-          <a href="{{ url_for('admin_login_page') }}" class="btn btn-cv-glass btn-sm px-2 px-xl-3 py-2 text-nowrap" title="Administrator Portal">
-            <i class="bi bi-shield-lock text-warning me-1"></i>Admin
-          </a>
           <a href="{{ url_for('login_page') }}" class="btn btn-cv-glass btn-sm px-2 px-xl-3 py-2 text-nowrap">Login</a>
           <a href="{{ url_for('register_page') }}" class="btn btn-cv-primary btn-sm px-2 px-xl-3 py-2 text-nowrap">Get Started</a>
         {% endif %}
@@ -90,9 +87,6 @@
           {% if not current_user %}
           <a href="{{ url_for('login_page') }}" class="btn btn-cv-glass btn-lg px-4">
             <i class="bi bi-person-check me-2 text-info"></i>User Login
-          </a>
-          <a href="{{ url_for('admin_login_page') }}" class="btn btn-cv-glass btn-lg px-4" style="border-color: rgba(245, 158, 11, 0.45);">
-            <i class="bi bi-shield-lock text-warning me-2"></i>Admin Login
           </a>
           {% endif %}
         </div>

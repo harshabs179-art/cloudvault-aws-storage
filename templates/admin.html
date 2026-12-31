@@ -576,7 +576,7 @@
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content glass-card p-2">
       <div class="modal-header border-0">
-        <h5 class="modal-title fw-bold">Create User / Administrator</h5>
+        <h5 class="modal-title fw-bold">Create Cloud User</h5>
         <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
       </div>
       <form id="createUserForm">
@@ -596,10 +596,6 @@
           <div>
             <label class="form-label small fw-semibold">Password (min 8 chars)</label>
             <input type="password" id="newAdmPassword" class="form-control cv-input" required minlength="8" />
-          </div>
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" id="newAdmIsAdmin" />
-            <label class="form-check-label small" for="newAdmIsAdmin">Grant Administrator Role</label>
           </div>
         </div>
         <div class="modal-footer border-0">
@@ -935,9 +931,6 @@
           <td><span class="cv-badge ${u.is_active ? 'cv-badge-green' : 'cv-badge-rose'}">${u.is_active ? 'Active' : 'Suspended'}</span></td>
           <td class="text-end">
             <div class="btn-group btn-group-sm">
-              <button class="btn btn-cv-glass btn-sm" ${isSelf ? 'disabled' : ''} onclick="toggleUserFlag('${u.user_id}', 'is_admin', ${!u.is_admin})">
-                ${u.is_admin ? 'Set User' : 'Make Admin'}
-              </button>
               <button class="btn btn-cv-glass btn-sm ${u.is_active ? 'text-warning' : 'text-success'}" ${isSelf ? 'disabled' : ''} onclick="toggleUserFlag('${u.user_id}', 'is_active', ${!u.is_active})">
                 ${u.is_active ? 'Suspend' : 'Activate'}
               </button>
@@ -1085,7 +1078,7 @@
           email: document.getElementById('newAdmEmail').value,
           phone_number: document.getElementById('newAdmPhone').value,
           password: document.getElementById('newAdmPassword').value,
-          is_admin: document.getElementById('newAdmIsAdmin').checked,
+          is_admin: false,
         }),
       });
       const data = await res.json();

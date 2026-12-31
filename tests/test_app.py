@@ -42,10 +42,46 @@ def _read_latest_otp(target: str, purpose: str) -> str:
 
 
 class CloudVaultFullPlatformTests(unittest.TestCase):
+    MAIN_ADMIN_EMAIL = "harshabs179@gmail.com"
+    MAIN_ADMIN_PASS = "MainAdmin#2026"
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = create_app()
         cls.app.testing = True
+
+    def _login_main_admin(self) -> None:
+        main_u = get_user_by_email(self.MAIN_ADMIN_EMAIL)
+        if not (main_u and main_u.get("is_admin")):
+            bad_setup = self.client.post("/api/admin/setup", json={"step": "send_otp", "email": "intruder@cloudvault.io"})
+            self.assertEqual(bad_setup.status_code, 403)
+            s1 = self.client.post("/api/admin/setup", json={"step": "send_otp", "email": self.MAIN_ADMIN_EMAIL})
+            self.assertEqual(s1.status_code, 200, s1.get_data(as_text=True))
+            setup_otp = _read_latest_otp(self.MAIN_ADMIN_EMAIL, "admin_setup")
+            s2 = self.client.post(
+                "/api/admin/setup",
+                json={
+                    "step": "complete",
+                    "email": self.MAIN_ADMIN_EMAIL,
+                    "otp_code": setup_otp,
+                    "full_name": "Harsha Main Admin",
+                    "password": self.MAIN_ADMIN_PASS,
+                    "confirm_password": self.MAIN_ADMIN_PASS,
+                },
+            )
+            self.assertEqual(s2.status_code, 201, s2.get_data(as_text=True))
+            self.assertEqual(self.client.post("/api/admin/setup", json={"step": "send_otp", "email": self.MAIN_ADMIN_EMAIL}).status_code, 403)
+            return
+
+        with closing(get_conn()) as conn:
+            conn.execute("DELETE FROM otp_records WHERE target = ?", (self.MAIN_ADMIN_EMAIL,))
+            conn.commit()
+        step1 = self.client.post("/api/admin/auth/login", json={"email": self.MAIN_ADMIN_EMAIL, "password": self.MAIN_ADMIN_PASS})
+        self.assertEqual(step1.status_code, 200, step1.get_data(as_text=True))
+        if step1.get_json().get("otp_required"):
+            admin_otp = _read_latest_otp(self.MAIN_ADMIN_EMAIL, "admin_login")
+            step2 = self.client.post("/api/admin/auth/verify-otp", json={"otp_code": admin_otp})
+            self.assertEqual(step2.status_code, 200, step2.get_data(as_text=True))
 
     def setUp(self) -> None:
         self.client = self.app.test_client()
@@ -78,11 +114,18 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
 
         landing = self.client.get("/")
         self.assertEqual(landing.status_code, 200)
-        self.assertIn("User Login", landing.get_data(as_text=True))
-        self.assertIn("Admin Login", landing.get_data(as_text=True))
+        landing_html = landing.get_data(as_text=True)
+        self.assertIn("User Login", landing_html)
+        self.assertNotIn("Admin Login", landing_html)
+        self.assertNotIn("/admin/login", landing_html)
 
-        self.assertEqual(self.client.get("/dashboard", follow_redirects=False).status_code, 302)
-        self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 302)
+        login_html = self.client.get("/login").get_data(as_text=True)
+        self.assertNotIn("Admin Login", login_html)
+        self.assertNotIn("/admin/login", login_html)
+
+        unauth_admin = self.client.get("/admin", follow_redirects=False)
+        self.assertEqual(unauth_admin.status_code, 302)
+        self.assertIn("/login", unauth_admin.headers.get("Location", ""))
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 401)
 
     def test_02_user_registration_ses_sns_otp_and_2fa_login(self) -> None:
@@ -231,17 +274,16 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.assertGreaterEqual(len(self.client.get("/api/notifications").get_json()["notifications"]), 1)
 
     def test_05_admin_otp_rbac_analytics_and_announcements(self) -> None:
-        # Normal user cannot access admin endpoints
+        # Normal user cannot access admin dashboard or APIs and cannot log into private admin route
         self._register("nonadmin@cloudvault.io", "+919876500005", "User#2026", "Non Admin")
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 403)
+        self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "nonadmin@cloudvault.io", "password": "User#2026"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 403)
         self.client.post("/api/auth/logout")
 
-        # Admin 2-Step Login (Password + 6-digit OTP)
-        step1 = self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"})
-        self.assertEqual(step1.status_code, 200)
-        admin_otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        step2 = self.client.post("/api/admin/auth/verify-otp", json={"otp_code": admin_otp})
-        self.assertEqual(step2.status_code, 200)
+        # Main Admin 2-Step Login (harshabs179@gmail.com only + 6-digit OTP)
+        self._login_main_admin()
 
         ov = self.client.get("/api/admin/overview").get_json()
         self.assertIn("s3_bucket_info", ov)
@@ -273,14 +315,7 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.client.post("/api/auth/logout")
 
         # Admin checks 256 GB overview, updates total quota & restores 256 GB, and sets test user quota to 1 MB
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        step1 = self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"})
-        self.assertEqual(step1.status_code, 200)
-        admin_otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        step2 = self.client.post("/api/admin/auth/verify-otp", json={"otp_code": admin_otp})
-        self.assertEqual(step2.status_code, 200)
+        self._login_main_admin()
 
         ov = self.client.get("/api/admin/overview").get_json()
         self.assertEqual(ov["summary"]["app_quota_bytes"], expected_256gb)
@@ -556,12 +591,7 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.assertEqual(pay_json["user"]["quota_fmt"], "356 GB")
         self.client.post("/api/auth/logout")
 
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 200)
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
+        self._login_main_admin()
 
         self.assertEqual(self.client.patch("/api/admin/storage-pricing", json={"price_per_gb": 2.5, "currency": "INR"}).status_code, 200)
         self.assertEqual(self.client.patch("/api/admin/encryption", json={"sse_mode": "aws:kms"}).status_code, 200)
@@ -718,12 +748,7 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.client.post("/api/auth/logout")
 
         # 3. Admin Payment Dashboard: Revenue Metrics, Bank Settlement, Refunds, Plan Editing, CSV Export
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 200)
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
+        self._login_main_admin()
 
         ov = self.client.get("/api/admin/overview").get_json()
         pm = ov["payment_metrics"]
@@ -778,17 +803,9 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         from database import get_conn, get_user_by_email
 
         # 1. Admin logs in and verifies Root Drive + Admin Reports access & S3 prefix isolation
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(
-            self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code,
-            200,
-        )
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
+        self._login_main_admin()
 
-        admin_user = get_user_by_email("admin@cloudvault.io")
+        admin_user = get_user_by_email(self.MAIN_ADMIN_EMAIL)
         admin_flds = self.client.get("/api/folders")
         self.assertEqual(admin_flds.status_code, 200)
         admin_flds_data = admin_flds.get_json()
@@ -951,10 +968,14 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.assertTrue(chk_reg.get_json()["registered"])
         self.assertFalse(chk_reg.get_json()["is_admin"])
 
-        chk_adm = self.client.post("/api/auth/check-email", json={"email": "admin@cloudvault.io"})
+        self._login_main_admin()
+        self.client.post("/api/auth/logout")
+
+        chk_adm = self.client.post("/api/auth/check-email", json={"email": self.MAIN_ADMIN_EMAIL})
         self.assertEqual(chk_adm.status_code, 200)
         self.assertTrue(chk_adm.get_json()["registered"])
-        self.assertTrue(chk_adm.get_json()["is_admin"])
+        self.assertFalse(chk_adm.get_json()["is_admin"])
+        self.assertFalse(chk_adm.get_json()["dual_portal"])
 
         # Web POST /login with unregistered email shows Create Account link with prefilled email
         unreg_post = self.client.post("/login", data={"step": "credentials", "email": "freshuser@cloudvault.io", "password": "SomePassword#1"})
@@ -988,12 +1009,7 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
         self.client.post("/api/auth/logout")
         self.assertEqual(self.client.get("/api/admin/supabase/status").status_code, 401)
 
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 200)
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
+        self._login_main_admin()
 
         dl_sql = self.client.get("/api/admin/supabase/schema.sql")
         self.assertEqual(dl_sql.status_code, 200)
@@ -1024,37 +1040,32 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             Config.SUPABASE_SERVICE_ROLE_KEY = prev_key
             Config.DB_MODE = prev_mode
 
-        # 4. Same email can operate in User Drive mode (/login) AND Admin Mode (/admin/login + OTP) cleanly
+        # 4. Single Main Admin policy: other users cannot be promoted; harshabs179@gmail.com supports User Drive (/login) and Admin Mode (/admin/login + OTP) cleanly
         dual_user = self._register("dualrole@cloudvault.io", "+919876500088", "DualPass#2026", "Dual Role User")
         self.client.post("/api/auth/logout")
-        # Promote via Admin console
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 200)
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
-        self.assertEqual(self.client.patch(f"/api/admin/users/{dual_user['user_id']}", json={"is_admin": True}).status_code, 200)
+        self._login_main_admin()
+        self.assertEqual(self.client.patch(f"/api/admin/users/{dual_user['user_id']}", json={"is_admin": True}).status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/users", json={"full_name": "Rogue", "email": "rogue@cloudvault.io", "password": "RogueUser#123", "is_admin": True}).status_code, 403)
         self.client.post("/api/auth/logout")
 
-        # Login same email at User portal -> strict User mode (NO admin access, NO Admin Reports)
-        u_login = self.client.post("/api/auth/login", json={"email": "dualrole@cloudvault.io", "password": "DualPass#2026"})
+        # Login harshabs179@gmail.com at User portal -> strict User mode (NO admin access, NO Admin Reports)
+        u_login = self.client.post("/api/auth/login", json={"email": self.MAIN_ADMIN_EMAIL, "password": self.MAIN_ADMIN_PASS})
+        if u_login.get_json().get("two_factor_required"):
+            u_otp = _read_latest_otp(self.MAIN_ADMIN_EMAIL, "user_2fa")
+            u_login = self.client.post("/api/auth/verify-2fa", json={"otp_code": u_otp})
         self.assertEqual(u_login.status_code, 200)
         self.assertFalse(u_login.get_json()["user"]["is_admin"])
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 403)
+        self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 403)
         self.assertEqual(self.client.get("/api/files?view=files&folder=/Admin Reports").status_code, 403)
-        # Updating profile / verifying contact while in User portal must NOT revoke DB admin privileges!
-        prof = self.client.patch("/api/settings/profile", json={"full_name": "Dual Role Updated"})
+        # Updating profile while in User portal must NOT revoke DB Main Admin privileges!
+        prof = self.client.patch("/api/settings/profile", json={"full_name": "Harsha Main Admin"})
         self.assertEqual(prof.status_code, 200)
         self.assertFalse(prof.get_json()["user"]["is_admin"])
         self.client.post("/api/auth/logout")
 
-        # Login same email at Admin portal + OTP -> Admin mode (Admin Console + Admin Reports allowed)
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "dualrole@cloudvault.io", "password": "DualPass#2026"}).status_code, 200)
-        d_otp = _read_latest_otp("dualrole@cloudvault.io", "admin_login")
-        a_ver = self.client.post("/api/admin/auth/verify-otp", json={"otp_code": d_otp})
-        self.assertEqual(a_ver.status_code, 200)
-        self.assertTrue(a_ver.get_json()["user"]["is_admin"])
+        # Login harshabs179@gmail.com at private Admin portal + OTP -> Main Admin mode allowed
+        self._login_main_admin()
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 200)
         self.assertEqual(self.client.get("/api/files?view=files&folder=/Admin Reports").status_code, 200)
 
@@ -1198,12 +1209,7 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
 
         # 2. Admin server health, DB health, security monitoring, backup create & recovery verify, and CSV report
         self.client.post("/api/auth/logout")
-        with closing(get_conn()) as conn:
-            conn.execute("DELETE FROM otp_records WHERE target = 'admin@cloudvault.io'")
-            conn.commit()
-        self.assertEqual(self.client.post("/api/admin/auth/login", json={"email": "admin@cloudvault.io", "password": "Admin@2026"}).status_code, 200)
-        otp = _read_latest_otp("admin@cloudvault.io", "admin_login")
-        self.assertEqual(self.client.post("/api/admin/auth/verify-otp", json={"otp_code": otp}).status_code, 200)
+        self._login_main_admin()
 
         health = self.client.get("/api/health").get_json()
         self.assertEqual(health["status"], "ok")
@@ -1365,17 +1371,24 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             Config.SMTP_USER = ""
             Config.SMTP_PASSWORD = ""
 
-            # 1-2. Admin login: wrong password -> 401; correct password -> works even when Twilio is broken
+            # 1-2. Private Admin login: unauthorized user -> 403; wrong password -> 401; correct Main Admin password -> works even when Twilio is broken
+            unauth_adm = self.client.post(
+                "/admin/login",
+                data={"step": "credentials", "email": "aarav@cloudvault.io", "password": "Cloud@2026"},
+                follow_redirects=False,
+            )
+            self.assertEqual(unauth_adm.status_code, 403)
+
             bad_adm = self.client.post(
                 "/admin/login",
-                data={"step": "credentials", "email": "admin@cloudvault.io", "password": "WrongPassword!"},
+                data={"step": "credentials", "email": self.MAIN_ADMIN_EMAIL, "password": "WrongPassword!"},
                 follow_redirects=False,
             )
             self.assertEqual(bad_adm.status_code, 401)
 
             good_adm = self.client.post(
                 "/admin/login",
-                data={"step": "credentials", "email": "admin@cloudvault.io", "password": "Admin@2026", "remember_me": "on"},
+                data={"step": "credentials", "email": self.MAIN_ADMIN_EMAIL, "password": self.MAIN_ADMIN_PASS, "remember_me": "on"},
                 follow_redirects=False,
             )
             self.assertEqual(good_adm.status_code, 302)
@@ -1389,7 +1402,9 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             # 7. Logout & login again
             out_adm = self.client.get("/logout", follow_redirects=False)
             self.assertEqual(out_adm.status_code, 302)
-            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 302)
+            unauth_after_logout = self.client.get("/admin", follow_redirects=False)
+            self.assertEqual(unauth_after_logout.status_code, 302)
+            self.assertIn("/login", unauth_after_logout.headers.get("Location", ""))
 
             # 3-4. User login: wrong password -> 401; correct password -> redirects to /dashboard even with 2FA & broken Twilio
             self.assertEqual(
@@ -1405,15 +1420,17 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             self.assertEqual(good_usr.status_code, 302)
             self.assertIn("/dashboard", good_usr.headers.get("Location", ""))
 
-            # 5-6. Refresh page & navigate between dashboard routes
-            self.assertEqual(self.client.get("/dashboard").status_code, 200)
+            # 5-6. Refresh page & navigate between dashboard routes (no Admin UI rendered for normal users)
+            dash_resp = self.client.get("/dashboard")
+            self.assertEqual(dash_resp.status_code, 200)
+            self.assertNotIn("Admin Console", dash_resp.get_data(as_text=True))
             self.assertEqual(self.client.get("/dashboard?view=files").status_code, 200)
             self.assertEqual(self.client.get("/ai-assistant").status_code, 200)
             self.assertEqual(self.client.get("/verify-contact").status_code, 200)
             self.assertEqual(self.client.get("/api/auth/me").status_code, 200)
 
             # 9. Role separation: normal user cannot access admin dashboard or admin APIs
-            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 302)
+            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 403)
             self.assertEqual(self.client.get("/api/admin/overview").status_code, 403)
 
             # 8. Simulate browser close & reopen + server app restart using persisted session cookie
