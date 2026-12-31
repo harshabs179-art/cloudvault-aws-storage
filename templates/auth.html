@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ 'User Sign In' if mode == 'login' else 'Create User Account' }} – CloudVault{% endblock %}
+{% block title %}{{ 'Sign In' if mode == 'login' else 'Create Account' }} – CloudVault{% endblock %}
 {% block body %}
 <div class="container py-3 py-md-4 px-3 min-vh-100 d-flex flex-column justify-content-between">
   <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
@@ -19,7 +19,7 @@
     <div class="col-12 col-sm-10 col-md-8 col-lg-5">
       <div class="glass-card p-3 p-sm-4 p-md-5">
         <div class="d-flex gap-2 mb-4 p-1 rounded-4" style="background: rgba(15, 23, 42, 0.45); border: 1px solid var(--border-glass);">
-          <a href="{{ url_for('login_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'login' else 'text-muted-cv' }}">User Login</a>
+          <a href="{{ url_for('login_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'login' else 'text-muted-cv' }}">Sign In</a>
           <a href="{{ url_for('register_page') }}" class="btn flex-fill rounded-3 fw-semibold {{ 'btn-cv-primary' if mode == 'register' else 'text-muted-cv' }}">Register</a>
         </div>
 
@@ -57,14 +57,14 @@
           </form>
         </div>
         {% else %}
-        <h3 class="fw-bold mb-1">User Sign In</h3>
-        <p class="text-muted-cv small mb-4">Only registered CloudVault emails can sign in. New user? Create an account first.</p>
+        <h3 class="fw-bold mb-1">Sign In</h3>
+        <p class="text-muted-cv small mb-4">Enter your registered CloudVault email and password to continue.</p>
 
         <form method="post" action="{{ url_for('login_page') }}" id="userLoginForm" class="d-grid gap-3">
           <input type="hidden" name="step" value="credentials" />
           <div>
-            <label class="form-label small fw-semibold">Registered Email Address</label>
-            <input type="email" name="email" id="loginEmailInput" class="form-control cv-input" value="{{ email|default('') }}" placeholder="registered@example.com" autocomplete="email" required />
+            <label class="form-label small fw-semibold">Email Address</label>
+            <input type="email" name="email" id="loginEmailInput" class="form-control cv-input" value="{{ email|default('') }}" placeholder="you@example.com" autocomplete="email" required />
             <div id="loginEmailStatus" class="mt-2 {{ '' if unregistered_email else 'd-none' }}">
               {% if unregistered_email %}
               <div class="alert alert-warning py-2 px-3 rounded-3 small mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -86,12 +86,8 @@
               </button>
             </div>
           </div>
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" name="remember_me" id="rememberMeCheck" checked />
-            <label class="form-check-label small text-muted-cv" for="rememberMeCheck">Keep me signed in for 14 days</label>
-          </div>
           <button type="submit" id="btnLoginSubmit" class="btn btn-cv-primary py-2.5 fw-bold">
-            <i class="bi bi-box-arrow-in-right me-2"></i>Sign In to My Drive
+            <i class="bi bi-box-arrow-in-right me-2"></i>Sign In
           </button>
           <a href="{{ url_for('register_page') }}" id="btnCreateAnotherAccount" class="btn btn-cv-glass py-2 fw-semibold text-center">
             <i class="bi bi-person-plus-fill me-2 text-info"></i>Create Another Account

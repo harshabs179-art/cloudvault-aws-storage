@@ -395,10 +395,11 @@ def create_app() -> Flask:
     def _user_agent() -> str:
         return (request.headers.get("User-Agent") or "Web Browser")[:240]
 
-    def _complete_user_login(user: Dict[str, Any], remember: bool = False) -> None:
-        """Finalize session, track login history, and alert on suspicious/new device logins."""
+    def _complete_user_login(user: Dict[str, Any], remember: bool = True) -> bool:
+        """Finalize unified session using backend DB role check without relying on frontend claims."""
         ip = _client_ip()
         ua = _user_agent()
+        is_main_admin = _is_authorized_main_admin(user)
         suspicious = is_new_device_login(user["user_id"], ua, ip)
         record_login_attempt(user["user_id"], user["email"], ip, ua, status="SUCCESS", is_suspicious=suspicious)
         if suspicious:
@@ -408,8 +409,15 @@ def create_app() -> Flask:
                 "New Device Login Detected",
                 f"A new login occurred from IP {ip}. If this wasn't you, reset your password immediately.",
             )
-        _start_user_session(user, portal_mode="user", remember=remember)
-        log_activity(user["user_id"], "LOGIN", user["email"], f"Signed in (new_device={suspicious})", ip)
+        if is_main_admin:
+            if not any(f["path"] == "/Admin Reports" for f in list_user_folders(user["user_id"], include_admin_folders=True)):
+                create_folder(user["user_id"], "Admin Reports", "/Admin Reports", "/")
+            _start_user_session(user, portal_mode="admin", remember=remember)
+            log_activity(user["user_id"], "ADMIN_LOGIN", user["email"], "Signed in via common login portal (Main Admin)", ip)
+        else:
+            _start_user_session(user, portal_mode="user", remember=remember)
+            log_activity(user["user_id"], "LOGIN", user["email"], f"Signed in (new_device={suspicious})", ip)
+        return is_main_admin
 
     def _update_self_user_safely(**updates: Any) -> Dict[str, Any]:
         """Persist self-service user changes onto the true DB row without ever overwriting DB admin role."""
@@ -744,10 +752,10 @@ def create_app() -> Flask:
                 if not ok:
                     flash(msg, "error")
                     return render_template("auth.html", mode="login", stage="otp", masked_email=mask_contact(u["email"]), cooldown=max(0, int(session.get("user_2fa_cooldown", 0) - now))), 401
-                remember = bool(session.get("pending_user_remember", False))
-                _complete_user_login(u, remember=remember)
+                remember = bool(session.get("pending_user_remember", True))
+                is_admin_dest = _complete_user_login(u, remember=remember)
                 flash(f"Welcome back to CloudVault, {u['full_name']}!", "success")
-                return redirect(url_for("dashboard_page"))
+                return redirect(url_for("admin_dashboard_page") if is_admin_dest else url_for("dashboard_page"))
 
             if step == "resend":
                 u = get_user_by_id(pending_uid) if pending_uid else None
@@ -763,7 +771,7 @@ def create_app() -> Flask:
 
             email = (request.form.get("email") or "").strip().lower()
             password = request.form.get("password") or ""
-            remember = bool(request.form.get("remember_me"))
+            remember = True if "remember_me" not in request.form else bool(request.form.get("remember_me"))
 
             allowed, retry_after = check_login_rate_limit(email)
             if not allowed:
@@ -796,7 +804,10 @@ def create_app() -> Flask:
                 flash(f"2FA enabled: 6-digit OTP sent to {info['masked_target']}.", "info")
                 return redirect(url_for("login_page"))
 
-            _complete_user_login(user, remember=remember)
+            is_admin_dest = _complete_user_login(user, remember=remember)
+            if is_admin_dest:
+                flash(f"Signed in as Main Administrator ({user['full_name']}).", "success")
+                return redirect(url_for("admin_dashboard_page"))
             flash(f"Welcome back to CloudVault, {user['full_name']}!", "success")
             return redirect(url_for("dashboard_page"))
 
@@ -1263,124 +1274,9 @@ def create_app() -> Flask:
     def admin_login_page() -> Any:
         if g.user and _is_authorized_main_admin(g.user):
             return redirect(url_for("admin_dashboard_page"))
-
-        now = time.time()
-        pending_uid = session.get("pending_admin_uid")
-        stage = "otp" if pending_uid else "credentials"
-        setup_avail = _main_admin_setup_available()
-
-        if request.method == "POST":
-            step = request.form.get("step", "credentials")
-            if step == "cancel":
-                session.pop("pending_admin_uid", None)
-                session.pop("pending_admin_remember", None)
-                session.pop("admin_otp_cooldown", None)
-                return redirect(url_for("admin_login_page"))
-
-            if step == "credentials":
-                email = (request.form.get("email") or "").strip().lower()
-                password = request.form.get("password") or ""
-                remember = bool(request.form.get("remember_me"))
-
-                allowed, retry_after = check_login_rate_limit(f"admin:{email}")
-                if not allowed:
-                    flash(f"Too many failed administrator login attempts. Try again in {retry_after}s.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 429
-
-                user = get_user_by_email(email)
-                if email != Config.MAIN_ADMIN_EMAIL or not _is_authorized_main_admin(user):
-                    record_login_attempt(user["user_id"] if user else None, email, _client_ip(), _user_agent(), status="FAILED")
-                    log_activity(user["user_id"] if user else None, "ADMIN_LOGIN_DENIED", email or "unknown", "Unauthorized account attempted private admin login", _client_ip(), "BLOCKED")
-                    flash("Access denied: unauthorized account or invalid administrator credentials.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 403
-                if not verify_password(password, user["salt"], user["password_hash"]):
-                    record_login_attempt(user["user_id"], email, _client_ip(), _user_agent(), status="FAILED")
-                    log_activity(user["user_id"], "ADMIN_LOGIN_FAILED", email, "Invalid admin password", _client_ip(), "BLOCKED")
-                    flash("Invalid administrator credentials.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 401
-                if not user.get("is_active", True):
-                    flash("Administrator account is inactive.", "error")
-                    return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 403
-
-                if _login_requires_email_otp():
-                    try:
-                        info = _deliver_otp(user, user["email"], "email", "admin_login")
-                    except (OtpRateLimitError, NotificationDeliveryError) as exc:
-                        flash(str(exc), "warning")
-                        return render_template("admin_login.html", stage="credentials", email=email, setup_available=setup_avail), 429 if isinstance(exc, OtpRateLimitError) else 503
-
-                    session["pending_admin_uid"] = user["user_id"]
-                    session["pending_admin_remember"] = remember
-                    session["admin_otp_cooldown"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
-                    flash(f"Step 2: 6-digit Admin Security OTP sent to {info['masked_target']} via {info['channel']}.", "info")
-                    return redirect(url_for("admin_login_page"))
-
-                if not any(f["path"] == "/Admin Reports" for f in list_user_folders(user["user_id"], include_admin_folders=True)):
-                    create_folder(user["user_id"], "Admin Reports", "/Admin Reports", "/")
-                _start_user_session(user, portal_mode="admin", remember=remember)
-                record_login_attempt(user["user_id"], user["email"], _client_ip(), _user_agent(), status="SUCCESS", is_suspicious=False)
-                log_activity(user["user_id"], "ADMIN_LOGIN", user["email"], "Signed in via verified admin credentials", _client_ip())
-                flash(f"Signed in as Administrator ({user['full_name']}).", "success")
-                return redirect(url_for("admin_dashboard_page"))
-
-            elif step == "resend":
-                admin_user = get_user_by_id(pending_uid) if pending_uid else None
-                if not _is_authorized_main_admin(admin_user):
-                    session.pop("pending_admin_uid", None)
-                    flash("Admin login session expired. Please sign in again.", "error")
-                    return redirect(url_for("admin_login_page"))
-                try:
-                    info = _deliver_otp(admin_user, admin_user["email"], "email", "admin_login")
-                    session["admin_otp_cooldown"] = time.time() + Config.OTP_RESEND_COOLDOWN_SECONDS
-                    flash(f"New Admin OTP sent to {info['masked_target']}.", "success")
-                except (OtpRateLimitError, NotificationDeliveryError) as exc:
-                    flash(str(exc), "warning")
-                return redirect(url_for("admin_login_page"))
-
-            elif step == "verify_otp":
-                admin_user = get_user_by_id(pending_uid) if pending_uid else None
-                if not _is_authorized_main_admin(admin_user):
-                    session.pop("pending_admin_uid", None)
-                    flash("Admin login session expired. Please sign in again.", "error")
-                    return redirect(url_for("admin_login_page"))
-                code = request.form.get("otp_code", "")
-                ok, msg, _ = _verify_submitted_otp(
-                    admin_user["email"],
-                    "admin_login",
-                    code,
-                    phone_number=admin_user.get("phone_number", ""),
-                )
-                if not ok:
-                    log_activity(admin_user["user_id"], "ADMIN_OTP_FAILED", admin_user["email"], msg, _client_ip(), "BLOCKED")
-                    flash(msg, "error")
-                    return render_template(
-                        "admin_login.html",
-                        stage="otp",
-                        masked_email=mask_contact(admin_user["email"]),
-                        cooldown=max(0, int(session.get("admin_otp_cooldown", 0) - now)),
-                    ), 401
-
-                remember = bool(session.get("pending_admin_remember", False))
-                if not any(f["path"] == "/Admin Reports" for f in list_user_folders(admin_user["user_id"], include_admin_folders=True)):
-                    create_folder(admin_user["user_id"], "Admin Reports", "/Admin Reports", "/")
-                _start_user_session(admin_user, portal_mode="admin", remember=remember)
-                record_login_attempt(admin_user["user_id"], admin_user["email"], _client_ip(), _user_agent(), status="SUCCESS", is_suspicious=False)
-                log_activity(admin_user["user_id"], "ADMIN_LOGIN", admin_user["email"], "Signed in with password + 6-digit OTP", _client_ip())
-                flash(f"Signed in as Administrator ({admin_user['full_name']}).", "success")
-                return redirect(url_for("admin_dashboard_page"))
-
-        masked = ""
-        if pending_uid:
-            pending_admin = get_user_by_id(pending_uid)
-            masked = mask_contact(pending_admin["email"]) if pending_admin else ""
-        return render_template(
-            "admin_login.html",
-            stage=stage,
-            masked_email=masked,
-            cooldown=max(0, int(session.get("admin_otp_cooldown", 0) - now)),
-            sandbox_mode=(Config.NOTIFY_MODE == "local_sandbox"),
-            setup_available=setup_avail,
-        )
+        if g.user:
+            return redirect(url_for("dashboard_page"))
+        return redirect(url_for("login_page"))
 
     @app.route("/admin")
     @admin_web_required
@@ -1562,7 +1458,7 @@ def create_app() -> Flask:
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
-        remember = bool(data.get("remember_me", False))
+        remember = bool(data.get("remember_me", True))
 
         allowed, retry_after = check_login_rate_limit(email)
         if not allowed:
@@ -1594,10 +1490,10 @@ def create_app() -> Flask:
             session["pending_user_remember"] = remember
             return jsonify({"two_factor_required": True, "channel": info["channel"], "masked_target": info["masked_target"]})
 
-        _complete_user_login(user, remember=remember)
-        user_view = {**user, "is_admin": False, "role": "Cloud User", "role_type": "user"} if user.get("is_admin") else user
+        is_admin_dest = _complete_user_login(user, remember=remember)
+        user_view = user if is_admin_dest else ({**user, "is_admin": False, "role": "Cloud User", "role_type": "user"} if user.get("is_admin") else user)
         g.user = user_view
-        return jsonify({"user": _serialize_user(user_view)})
+        return jsonify({"user": _serialize_user(user_view), "redirect_to": "/admin" if is_admin_dest else "/dashboard"})
 
     @app.route("/api/auth/verify-2fa", methods=["POST"])
     def api_verify_user_2fa() -> Any:
@@ -1611,18 +1507,18 @@ def create_app() -> Flask:
         ok, msg, _ = _verify_submitted_otp(u["email"], "user_2fa", data.get("otp_code", ""), phone_number=u.get("phone_number", ""))
         if not ok:
             return jsonify({"error": msg}), 401
-        remember = bool(session.get("pending_user_remember", False))
-        _complete_user_login(u, remember=remember)
-        user_view = {**u, "is_admin": False, "role": "Cloud User", "role_type": "user"} if u.get("is_admin") else u
+        remember = bool(session.get("pending_user_remember", True))
+        is_admin_dest = _complete_user_login(u, remember=remember)
+        user_view = u if is_admin_dest else ({**u, "is_admin": False, "role": "Cloud User", "role_type": "user"} if u.get("is_admin") else u)
         g.user = user_view
-        return jsonify({"user": _serialize_user(user_view)})
+        return jsonify({"user": _serialize_user(user_view), "redirect_to": "/admin" if is_admin_dest else "/dashboard"})
 
     @app.route("/api/admin/auth/login", methods=["POST"])
     def api_admin_login_step1() -> Any:
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         password = data.get("password") or ""
-        remember = bool(data.get("remember_me", False))
+        remember = bool(data.get("remember_me", True))
 
         allowed, retry_after = check_login_rate_limit(f"admin:{email}")
         if not allowed:
