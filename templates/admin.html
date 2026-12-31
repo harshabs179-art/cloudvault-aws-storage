@@ -80,9 +80,6 @@
         <a href="/api/admin/reports/storage.csv" class="btn btn-cv-glass btn-sm text-nowrap" title="Download Storage CSV Report">
           <i class="bi bi-file-earmark-spreadsheet text-success me-xl-1"></i><span class="d-none d-xl-inline">Storage CSV</span>
         </a>
-        <button type="button" class="btn btn-cv-glass btn-sm" onclick="openAnnouncementModal()" title="Send Announcement">
-          <i class="bi bi-megaphone-fill text-info me-xl-1"></i><span class="d-none d-xl-inline">Announcement</span>
-        </button>
         <button type="button" class="btn btn-cv-primary btn-sm" onclick="openCreateUserModal()" title="Add User">
           <i class="bi bi-person-plus-fill me-xl-1"></i><span class="d-none d-xl-inline">Add User</span>
         </button>
@@ -607,33 +604,6 @@
   </div>
 </div>
 
-<!-- Broadcast Announcement Modal -->
-<div class="modal fade" id="announcementModal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content glass-card p-2">
-      <div class="modal-header border-0">
-        <h5 class="modal-title fw-bold">Broadcast System Announcement</h5>
-        <button type="button" class="btn-close btn-close-adaptive" data-bs-dismiss="modal"></button>
-      </div>
-      <form id="announcementForm">
-        <div class="modal-body d-grid gap-3">
-          <div>
-            <label class="form-label small fw-semibold">Title</label>
-            <input type="text" id="annTitle" class="form-control cv-input" value="CloudVault Maintenance & Update" required />
-          </div>
-          <div>
-            <label class="form-label small fw-semibold">Message to All Users</label>
-            <textarea id="annMessage" class="form-control cv-input" rows="3" required placeholder="Enter system announcement..."></textarea>
-          </div>
-        </div>
-        <div class="modal-footer border-0">
-          <button type="button" class="btn btn-cv-glass" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-cv-primary">Send Announcement</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
@@ -1034,10 +1004,6 @@
     bootstrap.Modal.getOrCreateInstance(document.getElementById('createUserModal')).show();
   }
 
-  function openAnnouncementModal() {
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('announcementModal')).show();
-  }
-
   document.getElementById('admAppQuotaForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const gb = Number(document.getElementById('admAppQuotaInput').value);
@@ -1085,27 +1051,6 @@
       if (!res.ok) throw new Error(data.error || 'Could not create user');
       bootstrap.Modal.getInstance(document.getElementById('createUserModal')).hide();
       showToast('Account created successfully', 'success');
-      loadAdminOverview();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.getElementById('announcementForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const res = await fetch('/api/admin/announcements', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: document.getElementById('annTitle').value,
-          message: document.getElementById('annMessage').value,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to send announcement');
-      bootstrap.Modal.getInstance(document.getElementById('announcementModal')).hide();
-      showToast(`Announcement sent to ${data.recipients} user(s)`, 'success');
       loadAdminOverview();
     } catch (err) {
       showToast(err.message, 'error');
