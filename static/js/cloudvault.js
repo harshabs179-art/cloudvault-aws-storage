@@ -109,6 +109,11 @@ function switchView(view, options = {}) {
   document.querySelectorAll('.cv-view').forEach((sec) => sec.classList.add('d-none'));
   toggleMobileSidebar(false);
 
+  const aiFab = document.getElementById('cvAiFab');
+  const aiDrawer = document.getElementById('cvAiDrawer');
+  if (aiFab) aiFab.classList.toggle('d-none', view === 'ai');
+  if (aiDrawer && view === 'ai') aiDrawer.classList.add('d-none');
+
   if (view === 'dashboard') {
     document.getElementById('view-dashboard').classList.remove('d-none');
     refreshDashboardData();
@@ -245,9 +250,11 @@ async function refreshDashboardData(foldersOnly = false) {
     document.getElementById('navTrashBadge').textContent = data.trash_count;
     document.getElementById('navSharedBadge').textContent = data.shared_with_me_count || 0;
 
-    // Update 256 GB storage summary strip & 80%/90%/100% warning banner
+    // Update storage summary strip & 80%/90%/100% warning banner
     const totalEl = document.getElementById('dashTotalQuota');
     if (totalEl) totalEl.textContent = u.quota_fmt || fmtBytes(u.storage_quota_bytes);
+    const aiQuotaEl = document.getElementById('dashAiQuotaLabel');
+    if (aiQuotaEl) aiQuotaEl.textContent = u.quota_fmt || fmtBytes(u.storage_quota_bytes);
     const usedEl = document.getElementById('dashUsedStorage');
     if (usedEl) usedEl.textContent = u.used_fmt || fmtBytes(u.used_bytes);
     const availEl = document.getElementById('dashAvailableStorage');
@@ -1152,15 +1159,15 @@ function renderAiMessages(history, showLoading = false) {
       ? `<div class="small" style="white-space: pre-wrap;">${escapeHtml(m.message)}</div>`
       : `<div class="small">${typeof renderAiMarkdown === 'function' ? renderAiMarkdown(m.message) : escapeHtml(m.message)}</div>`;
     return `
-      <div class="p-3 rounded-4 ${isUser ? 'ms-auto' : ''}" style="max-width: 88%; background: ${isUser ? 'rgba(124,58,237,0.28)' : 'rgba(15,23,42,0.72)'}; border: 1px solid var(--border-glass);">
-        <div class="small fw-bold mb-1 ${isUser ? 'text-info' : 'gradient-text'}">${isUser ? 'You' : 'CloudVault AI Assistant'}</div>
+      <div class="p-3 rounded-4 ${isUser ? 'ms-auto cv-ai-bubble-user' : 'cv-ai-bubble-bot'}">
+        <div class="small fw-bold mb-1 ${isUser ? 'cv-ai-sender-user' : 'gradient-text'}">${isUser ? 'You' : 'CloudVault AI Assistant'}</div>
         ${formatted}
         ${sourcesHtml}
       </div>`;
   });
   if (showLoading) {
     blocks.push(`
-      <div class="p-3 rounded-4" style="max-width: 60%; background: rgba(15,23,42,0.72); border: 1px solid var(--border-glass);">
+      <div class="p-3 rounded-4 cv-ai-bubble-bot" style="max-width: 60%;">
         <div class="small fw-bold mb-1 gradient-text">CloudVault AI Assistant</div>
         <div class="cv-typing-dots"><span></span><span></span><span></span></div>
       </div>`);
@@ -1785,9 +1792,17 @@ async function initiateRazorpayCheckout(payload) {
     } else if (intentBox) {
       intentBox.classList.add('d-none');
     }
-    const upgModal = bootstrap.Modal.getInstance(document.getElementById('storageUpgradeModal'));
-    if (upgModal) upgModal.hide();
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('razorpaySandboxModal')).show();
+    const upgEl = document.getElementById('storageUpgradeModal');
+    const sbxEl = document.getElementById('razorpaySandboxModal');
+    const upgModal = upgEl ? bootstrap.Modal.getInstance(upgEl) : null;
+    if (upgModal && upgEl.classList.contains('show')) {
+      upgEl.addEventListener('hidden.bs.modal', () => {
+        bootstrap.Modal.getOrCreateInstance(sbxEl).show();
+      }, { once: true });
+      upgModal.hide();
+    } else {
+      bootstrap.Modal.getOrCreateInstance(sbxEl).show();
+    }
   } catch (err) {
     setCheckoutBanner(err.message, 'error');
     showToast(err.message, 'error');
@@ -1808,8 +1823,17 @@ async function completeSandboxPayment(outcome) {
       }),
     });
     const data = await res.json();
-    bootstrap.Modal.getInstance(document.getElementById('razorpaySandboxModal'))?.hide();
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('storageUpgradeModal')).show();
+    const sbxEl = document.getElementById('razorpaySandboxModal');
+    const upgEl = document.getElementById('storageUpgradeModal');
+    const sbxModal = sbxEl ? bootstrap.Modal.getInstance(sbxEl) : null;
+    if (sbxModal && sbxEl.classList.contains('show')) {
+      sbxEl.addEventListener('hidden.bs.modal', () => {
+        bootstrap.Modal.getOrCreateInstance(upgEl).show();
+      }, { once: true });
+      sbxModal.hide();
+    } else {
+      bootstrap.Modal.getOrCreateInstance(upgEl).show();
+    }
     if (outcome === 'success' && res.ok) {
       setCheckoutBanner(`Payment Verified (${data.transaction?.txn_id || ''})! Storage upgraded to ${data.user.quota_fmt}.`, 'success');
       showToast(`Payment Verified! Storage upgraded to ${data.user.quota_fmt}`, 'success');
@@ -1870,6 +1894,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('globalSearchInput')?.addEventListener('input', () => {
     clearTimeout(state.searchTimer);
     state.searchTimer = setTimeout(() => {
+      state.page = 1;
       if (!['files', 'recent', 'starred', 'duplicates', 'trash'].includes(state.currentView)) {
         switchView('files');
       } else {
@@ -2065,6 +2090,7 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ full_name, phone_number, role, two_factor_enabled, theme_pref }),
       });
+      document.documentElement.classList.toggle('light-theme', theme_pref === 'light');
       document.body.classList.toggle('light-theme', theme_pref === 'light');
       showToast('Profile & 2FA settings saved', 'success');
       refreshDashboardData();

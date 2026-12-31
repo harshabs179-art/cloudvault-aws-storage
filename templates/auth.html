@@ -205,6 +205,14 @@
       if (loginStatusEl) loginStatusEl.classList.add('d-none');
       return loginEmailCheck;
     }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) {
+      loginEmailCheck = { email: clean, registered: false, is_admin: false };
+      if (loginStatusEl) {
+        loginStatusEl.classList.remove('d-none');
+        loginStatusEl.innerHTML = `<div class="small text-warning"><i class="bi bi-exclamation-circle me-1"></i>Enter a valid email address.</div>`;
+      }
+      return loginEmailCheck;
+    }
     try {
       const res = await fetch('/api/auth/check-email', {
         method: 'POST',

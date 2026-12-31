@@ -889,11 +889,16 @@
           <td>
             <div class="d-flex align-items-center gap-1">
               <select class="form-select form-select-sm cv-input" style="width:auto;" onchange="updateQuota('${u.user_id}', this.value)">
-                ${[1, 5, 10, 50, 100, 256].map(gb => {
-                  const bytes = gb * 1024 * 1024 * 1024;
-                  const sel = Math.round(u.storage_quota_bytes / (1024 * 1024 * 1024)) === gb ? 'selected' : '';
-                  return `<option value="${bytes}" ${sel}>${gb} GB</option>`;
-                }).join('')}
+                ${(() => {
+                  const curGb = Math.max(1, Math.round(Number(u.storage_quota_bytes || 0) / (1024 * 1024 * 1024)));
+                  const tiers = Array.from(new Set([1, 5, 10, 50, 100, 256, 356, 512, 1024, 2048, curGb])).sort((a, b) => a - b);
+                  return tiers.map(gb => {
+                    const bytes = gb * 1024 * 1024 * 1024;
+                    const sel = curGb === gb ? 'selected' : '';
+                    const lbl = gb >= 1024 && gb % 1024 === 0 ? `${gb / 1024} TB` : `${gb} GB`;
+                    return `<option value="${bytes}" ${sel}>${lbl}</option>`;
+                  }).join('');
+                })()}
               </select>
               <button class="btn btn-cv-glass btn-sm" onclick="promptCustomUserQuota('${u.user_id}', '${esc(u.email)}')" title="Custom GB Quota"><i class="bi bi-sliders"></i></button>
             </div>

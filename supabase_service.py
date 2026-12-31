@@ -80,39 +80,46 @@ def _mask_secret(secret: str) -> str:
     return f"{s[:6]}...{s[-4:]}"
 
 
-def persist_env_updates(updates: Dict[str, str]) -> Path:
-    """Safely update or insert KEY=VALUE entries in project .env without deleting existing secrets."""
-    env_path = BASE_DIR / ".env"
-    if env_path.is_file():
-        lines = env_path.read_text(encoding="utf-8").splitlines()
-    else:
-        example_path = BASE_DIR / ".env.example"
-        lines = example_path.read_text(encoding="utf-8").splitlines() if example_path.is_file() else []
-
-    remaining = dict(updates)
-    new_lines: List[str] = []
-    for raw in lines:
-        stripped = raw.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            k, _ = stripped.split("=", 1)
-            key = k.strip()
-            if key in remaining:
-                val = remaining.pop(key)
-                new_lines.append(f"{key}={val}")
-                continue
-        new_lines.append(raw)
-
-    if remaining:
-        if new_lines and new_lines[-1].strip():
-            new_lines.append("")
-        new_lines.append("# Supabase Configuration (Saved via CloudVault)")
-        for k, v in remaining.items():
-            new_lines.append(f"{k}={v}")
-
-    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+def persist_env_updates(updates: Dict[str, str]) -> Optional[Path]:
+    """Safely update or insert KEY=VALUE entries in project .env without failing on read-only hosts."""
     for k, v in updates.items():
         os.environ[k] = v
-    return env_path
+
+    if Config.IS_VERCEL:
+        return None
+
+    env_path = BASE_DIR / ".env"
+    try:
+        if env_path.is_file():
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+        else:
+            example_path = BASE_DIR / ".env.example"
+            lines = example_path.read_text(encoding="utf-8").splitlines() if example_path.is_file() else []
+
+        remaining = dict(updates)
+        new_lines: List[str] = []
+        for raw in lines:
+            stripped = raw.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                k, _ = stripped.split("=", 1)
+                key = k.strip()
+                if key in remaining:
+                    val = remaining.pop(key)
+                    new_lines.append(f"{key}={val}")
+                    continue
+            new_lines.append(raw)
+
+        if remaining:
+            if new_lines and new_lines[-1].strip():
+                new_lines.append("")
+            new_lines.append("# Supabase Configuration (Saved via CloudVault)")
+            for k, v in remaining.items():
+                new_lines.append(f"{k}={v}")
+
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        return env_path
+    except OSError:
+        return None
 
 
 def verify_supabase_rest(supabase_url: str, service_role_key: str, timeout: int = 8) -> Dict[str, Any]:
@@ -380,9 +387,16 @@ def _execute_mirror_batch(
             if table not in _TABLE_PK_MAP:
                 continue
             try:
-                encoded_val = urllib.parse.quote(str(where_val), safe="")
-                encoded_col = urllib.parse.quote(str(where_col), safe="")
-                endpoint = f"{url}/rest/v1/{table}?{encoded_col}=eq.{encoded_val}"
+                if isinstance(where_col, dict):
+                    filters = "&".join(
+                        f"{urllib.parse.quote(str(col), safe='')}=eq.{urllib.parse.quote(str(val), safe='')}"
+                        for col, val in where_col.items()
+                    )
+                else:
+                    encoded_val = urllib.parse.quote(str(where_val), safe="")
+                    encoded_col = urllib.parse.quote(str(where_col), safe="")
+                    filters = f"{encoded_col}=eq.{encoded_val}"
+                endpoint = f"{url}/rest/v1/{table}?{filters}"
                 req = urllib.request.Request(
                     endpoint,
                     method="DELETE",

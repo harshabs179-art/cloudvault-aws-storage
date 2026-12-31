@@ -1443,7 +1443,7 @@ def create_app() -> Flask:
         data = request.get_json(silent=True) or {}
         email = (data.get("email") or "").strip().lower()
         if not email or not _is_valid_email(email):
-            return jsonify({"valid": False, "registered": False, "is_admin": False, "email": email}), 400
+            return jsonify({"valid": False, "registered": False, "is_admin": False, "dual_portal": False, "email": email}), 200
         user = get_user_by_email(email)
         return jsonify({
             "valid": True,
@@ -1944,6 +1944,7 @@ def create_app() -> Flask:
             except ValueError:
                 per_page = 50
             pages = max(1, (total_count + per_page - 1) // per_page)
+            page = min(page, pages)
             start = (page - 1) * per_page
             paged_items = filtered[start : start + per_page]
         else:
@@ -3799,7 +3800,7 @@ def create_app() -> Flask:
                     "total_downloads": global_analytics["total_downloads"],
                     "blocked_events": blocked_count,
                     "storage_mode": g.s3.mode,
-                    "db_mode": Config.DB_MODE,
+                    "db_mode": Config.get_db_mode(),
                     "bucket_name": g.s3.bucket_name,
                     "aws_region": Config.AWS_REGION,
                     "s3_sse_mode": sse_mode,

@@ -609,13 +609,13 @@ class RestMirrorConnection:
     """sqlite3.Connection wrapper that mirrors committed writes to Supabase PostgREST in real time."""
 
     _WRITE_RE = re.compile(r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|REPLACE\s+INTO)\s+(?:public\.)?([a-zA-Z0-9_]+)", re.IGNORECASE)
-    _DELETE_RE = re.compile(r"^\s*DELETE\s+FROM\s+(?:public\.)?([a-zA-Z0-9_]+)(?:\s+WHERE\s+([a-zA-Z0-9_]+)\s*=\s*\?)?", re.IGNORECASE)
+    _DELETE_RE = re.compile(r"^\s*DELETE\s+FROM\s+(?:public\.)?([a-zA-Z0-9_]+)(?:\s+WHERE\s+(.+?))?;?\s*$", re.IGNORECASE)
 
     def __init__(self, conn: sqlite3.Connection, db_path: str) -> None:
         self._conn = conn
         self._db_path = db_path
         self._dirty_upserts: List[str] = []
-        self._dirty_deletes: List[Tuple[str, str, Any]] = []
+        self._dirty_deletes: List[Tuple[str, Any, Any]] = []
 
     @property
     def row_factory(self) -> Any:
@@ -630,9 +630,24 @@ class RestMirrorConnection:
         m_del = self._DELETE_RE.match(sql)
         if m_del:
             tbl = m_del.group(1)
-            col = m_del.group(2)
-            if col and params and len(params) >= 1:
-                self._dirty_deletes.append((tbl, col, params[0]))
+            where_clause = (m_del.group(2) or "").strip()
+            filters: Dict[str, Any] = {}
+            p_idx = 0
+            if where_clause:
+                parts = re.split(r"\s+AND\s+", where_clause, flags=re.IGNORECASE)
+                for part in parts:
+                    m_param = re.match(r"^([a-zA-Z0-9_]+)\s*=\s*\?$", part.strip())
+                    m_lit = re.match(r"^([a-zA-Z0-9_]+)\s*=\s*'([^']*)'$", part.strip())
+                    if m_param and params and p_idx < len(params):
+                        filters[m_param.group(1)] = params[p_idx]
+                        p_idx += 1
+                    elif m_lit:
+                        filters[m_lit.group(1)] = m_lit.group(2)
+            if len(filters) == 1:
+                col, val = next(iter(filters.items()))
+                self._dirty_deletes.append((tbl, col, val))
+            elif len(filters) > 1:
+                self._dirty_deletes.append((tbl, filters, None))
             else:
                 self._dirty_upserts.append(tbl)
         else:
@@ -3348,6 +3363,14 @@ def create_database_backup(notes: str = "Automated scheduled backup", max_keep: 
         checksum = sha256_hex(payload_bytes)
         size_bytes = len(payload_bytes)
 
+        # Persist backup snapshot to active cloud object store (S3 / Supabase Storage / Local Vault)
+        # so cross-container Vercel recovery checks can always download and verify it.
+        try:
+            ct = "application/json" if dest_path.suffix == ".json" else "application/octet-stream"
+            get_s3_engine().put_object(f"system/backups/{file_name}", payload_bytes, content_type=ct)
+        except Exception:
+            pass
+
         with closing(get_conn()) as conn:
             conn.execute(
                 """
@@ -3358,7 +3381,7 @@ def create_database_backup(notes: str = "Automated scheduled backup", max_keep: 
                 (backup_id, file_name, str(dest_path), size_bytes, checksum, notes, now),
             )
             old_rows = conn.execute(
-                "SELECT backup_id, file_path FROM backup_records ORDER BY created_at DESC LIMIT -1 OFFSET ?",
+                "SELECT backup_id, file_name, file_path FROM backup_records ORDER BY created_at DESC LIMIT -1 OFFSET ?",
                 (keep_n,),
             ).fetchall()
             for r in old_rows:
@@ -3367,6 +3390,11 @@ def create_database_backup(notes: str = "Automated scheduled backup", max_keep: 
                     if p.is_file():
                         p.unlink()
                 except OSError:
+                    pass
+                try:
+                    if r["file_name"]:
+                        get_s3_engine().delete_object_completely(f"system/backups/{r['file_name']}")
+                except Exception:
                     pass
                 conn.execute("DELETE FROM backup_records WHERE backup_id = ?", (r["backup_id"],))
             conn.commit()
@@ -3411,9 +3439,26 @@ def verify_database_backup(backup_id: str) -> Dict[str, Any]:
     rec = get_database_backup(backup_id)
     if not rec:
         raise FileNotFoundError(f"Backup record '{backup_id}' not found.")
+
+    file_name = rec.get("file_name") or Path(rec["file_path"]).name
     src_file = Path(rec["file_path"])
     if not src_file.is_file():
-        raise FileNotFoundError(f"Backup file missing on disk: {src_file.name}")
+        alt_local = BACKUP_DIR / file_name
+        if alt_local.is_file():
+            src_file = alt_local
+        else:
+            # Fetch cloud-persisted backup snapshot (needed on ephemeral Vercel serverless containers)
+            try:
+                cloud_bytes, _ = get_s3_engine().get_object(f"system/backups/{file_name}")
+                BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+                alt_local.write_bytes(cloud_bytes)
+                src_file = alt_local
+            except Exception:
+                pass
+    if not src_file.is_file():
+        raise FileNotFoundError(
+            f"Snapshot '{file_name}' exists only on its original local host and was not synced to cloud storage. Click 'Run Backup Now' to create a cloud-backed snapshot."
+        )
 
     actual_bytes = src_file.read_bytes()
     actual_sha = sha256_hex(actual_bytes)

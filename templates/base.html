@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="{{ 'light-theme' if theme == 'light' else '' }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -60,11 +60,11 @@
       <button type="button" class="cv-ai-chip" onclick="sendFloatingAiPrompt('How can I organize my files?')">Organize files</button>
     </div>
 
-    <div id="cvFloatChatMessages" class="flex-grow-1 p-3 d-grid gap-2 overflow-auto" style="align-content: start;">
+    <div id="cvFloatChatMessages" class="flex-grow-1 p-3 cv-ai-feed overflow-auto">
       <div class="small text-muted-cv text-center my-auto py-4">Ask about your S3 storage, AWS concepts, or attach a PDF!</div>
     </div>
 
-    <form id="cvFloatAiForm" class="p-2 border-top" style="border-color: var(--border-glass) !important; background: rgba(2,6,23,0.28);">
+    <form id="cvFloatAiForm" class="p-2 border-top cv-ai-composer">
       <div id="cvFloatAttachBadge" class="d-none mb-1 px-2 py-1 rounded-3 small d-flex align-items-center justify-content-between" style="background: rgba(6,182,212,0.16); border: 1px solid rgba(6,182,212,0.35);">
         <span class="text-truncate" id="cvFloatAttachName"></span>
         <button type="button" class="btn btn-sm p-0 text-info ms-2" onclick="clearFloatingAttachment()"><i class="bi bi-x-circle-fill"></i></button>
@@ -132,7 +132,9 @@
     }
 
     async function toggleCloudVaultTheme() {
-      const isLight = document.body.classList.toggle('light-theme');
+      const isLight = !document.body.classList.contains('light-theme');
+      document.documentElement.classList.toggle('light-theme', isLight);
+      document.body.classList.toggle('light-theme', isLight);
       const nextTheme = isLight ? 'light' : 'dark';
       localStorage.setItem('cloudvault_theme', nextTheme);
       document.querySelectorAll('[data-theme-label]').forEach(el => {
@@ -164,9 +166,10 @@
       el.setAttribute('role', 'alert');
       el.innerHTML = `
         <div class="d-flex">
-          <div class="toast-body fw-medium">${message}</div>
+          <div class="toast-body fw-medium"></div>
           <button type="button" class="btn-close btn-close-white me-2 m-auto" onclick="this.closest('.toast').remove()"></button>
         </div>`;
+      el.querySelector('.toast-body').textContent = String(message ?? '');
       container.appendChild(el);
       setTimeout(() => el.remove(), 4200);
     }
@@ -198,15 +201,15 @@
           ? `<div class="mt-1 pt-1 border-top" style="font-size:0.7rem;border-color:var(--border-glass) !important;">${m.sources.map(s => `<span class="cv-badge cv-badge-purple me-1">${cvEscapeHtml(s.file_name)} p.${s.page}</span>`).join('')}</div>`
           : '';
         return `
-          <div class="p-2 rounded-3 ${isUser ? 'ms-auto' : ''}" style="max-width: 90%; background: ${isUser ? 'rgba(124,58,237,0.28)' : 'rgba(15,23,42,0.68)'}; border: 1px solid var(--border-glass);">
-            <div class="fw-bold mb-1 ${isUser ? 'text-info' : 'gradient-text'}" style="font-size:0.72rem;">${isUser ? 'You' : 'CloudVault AI'}</div>
+          <div class="p-2 rounded-3 ${isUser ? 'ms-auto cv-ai-bubble-user' : 'cv-ai-bubble-bot'}" style="max-width: 90%;">
+            <div class="fw-bold mb-1 ${isUser ? 'cv-ai-sender-user' : 'gradient-text'}" style="font-size:0.72rem;">${isUser ? 'You' : 'CloudVault AI'}</div>
             <div class="small">${isUser ? cvEscapeHtml(m.message) : renderAiMarkdown(m.message)}</div>
             ${src}
           </div>`;
       });
       if (showLoading) {
         items.push(`
-          <div class="p-2 rounded-3" style="max-width: 75%; background: rgba(15,23,42,0.68); border: 1px solid var(--border-glass);">
+          <div class="p-2 rounded-3 cv-ai-bubble-bot" style="max-width: 75%;">
             <div class="fw-bold mb-1 gradient-text" style="font-size:0.72rem;">CloudVault AI</div>
             <div class="cv-typing-dots"><span></span><span></span><span></span></div>
           </div>`);
