@@ -60,7 +60,7 @@ html, body {
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-.row > *, .cv-main-content > *, .glass-card {
+.row > *, .cv-main-content > *, .glass-card, .d-grid > *, .modal-body > * {
   min-width: 0;
 }
 
@@ -239,6 +239,7 @@ body.light-theme .cv-navbar {
 .brand-mark {
   width: 40px;
   height: 40px;
+  flex-shrink: 0;
   border-radius: 12px;
   background: var(--grad-primary);
   display: inline-flex;
@@ -561,6 +562,47 @@ canvas {
   max-width: 100% !important;
 }
 
+/* Sleek adaptive thin scrollbars (prevents bright white desktop scrollbars on mobile) */
+html,
+.cv-sidebar,
+.table-responsive,
+.overflow-auto,
+.overflow-y-auto {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+}
+
+html::-webkit-scrollbar,
+.cv-sidebar::-webkit-scrollbar,
+.table-responsive::-webkit-scrollbar,
+.overflow-auto::-webkit-scrollbar,
+.overflow-y-auto::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+html::-webkit-scrollbar-track,
+.cv-sidebar::-webkit-scrollbar-track,
+.table-responsive::-webkit-scrollbar-track,
+.overflow-auto::-webkit-scrollbar-track,
+.overflow-y-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html::-webkit-scrollbar-thumb,
+.cv-sidebar::-webkit-scrollbar-thumb,
+.table-responsive::-webkit-scrollbar-thumb,
+.overflow-auto::-webkit-scrollbar-thumb,
+.overflow-y-auto::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+.cv-topbar-search {
+  min-width: 0;
+  max-width: 520px;
+}
+
 @media (max-width: 991.98px) {
   .cv-sidebar {
     position: fixed;
@@ -571,9 +613,10 @@ canvas {
     padding-top: max(1rem, env(safe-area-inset-top));
     padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
     -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
     transform: translateX(-105%);
     visibility: hidden;
-    transition: transform 0.16s ease-out, visibility 0.16s ease-out;
+    transition: transform 0.14s ease-out, visibility 0.14s ease-out;
   }
   .cv-sidebar.open {
     transform: translateX(0);
@@ -585,8 +628,8 @@ canvas {
     padding: 0.72rem 0.9rem;
   }
   .cv-topbar {
-    padding: 0.75rem 1rem;
-    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding: 0.65rem 0.95rem;
+    padding-top: max(0.65rem, env(safe-area-inset-top));
   }
   .table-responsive {
     width: 100%;
@@ -601,14 +644,14 @@ canvas {
 
 @media (max-width: 767.98px) {
   .cv-hero-section {
-    padding-top: 2rem;
-    padding-bottom: 2.25rem;
+    padding-top: 1.75rem;
+    padding-bottom: 2rem;
   }
   .display-4 {
-    font-size: clamp(1.75rem, 7.2vw, 2.35rem);
+    font-size: clamp(1.7rem, 7.2vw, 2.35rem);
   }
   .display-6 {
-    font-size: clamp(1.45rem, 6vw, 1.95rem);
+    font-size: clamp(1.4rem, 6vw, 1.95rem);
   }
   .cv-cloud-orb {
     width: 220px !important;
@@ -625,20 +668,98 @@ canvas {
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
   }
+  .cv-topbar {
+    padding: 0.55rem 0.75rem !important;
+    padding-top: max(0.55rem, env(safe-area-inset-top)) !important;
+  }
+  .cv-topbar-search {
+    flex: 1 0 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .cv-topbar .btn-sm,
+  .cv-topbar a.btn-sm {
+    min-height: 36px;
+    padding: 0.34rem 0.54rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   .cv-table th,
   .cv-table td {
-    padding: 0.55rem 0.6rem;
-    font-size: 0.84rem;
+    padding: 0.5rem 0.55rem;
+    font-size: 0.82rem;
     white-space: nowrap;
   }
+  /* Keep Dashboard Recent Uploads compact on phones without off-screen Actions */
+  .cv-recent-table th:nth-child(2),
+  .cv-recent-table td:nth-child(2),
+  .cv-recent-table th:nth-child(4),
+  .cv-recent-table td:nth-child(4),
+  .cv-recent-table th:nth-child(5),
+  .cv-recent-table td:nth-child(5) {
+    display: none;
+  }
+  .cv-recent-table td:first-child {
+    white-space: normal;
+    word-break: break-word;
+    max-width: 165px;
+  }
+  /* Convert Admin Configurable Plans table with inputs into full-width mobile cards */
+  .table:has(#admPlansBody) thead {
+    display: none;
+  }
+  .table:has(#admPlansBody),
+  .table:has(#admPlansBody) tbody,
+  .table:has(#admPlansBody) tr,
+  .table:has(#admPlansBody) td {
+    display: block;
+    width: 100%;
+    white-space: normal;
+  }
+  .table:has(#admPlansBody) tr {
+    background: rgba(148, 163, 184, 0.06);
+    border: 1px solid var(--border-glass);
+    border-radius: 14px;
+    padding: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .table:has(#admPlansBody) td {
+    border: 0 !important;
+    padding: 0.3rem 0 !important;
+    text-align: left !important;
+  }
+  .table:has(#admPlansBody) td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 0.25rem;
+    letter-spacing: 0.04em;
+  }
+  .table:has(#admPlansBody) input.form-control {
+    width: 100% !important;
+  }
+  .table:has(#admPlansBody) td:last-child {
+    padding-top: 0.5rem !important;
+  }
+  .table:has(#admPlansBody) td:last-child .btn {
+    width: 100%;
+  }
   .cv-main-content main {
-    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom)) !important;
+    padding: 0.85rem !important;
+    padding-bottom: calc(2rem + env(safe-area-inset-bottom)) !important;
   }
   .cv-input,
   .form-control.cv-input,
   .form-select.cv-input {
     font-size: 16px;
     min-height: 42px;
+  }
+  .cv-input::placeholder {
+    font-size: 0.82rem;
   }
   .form-control-sm.cv-input,
   .form-select-sm.cv-input {
@@ -657,6 +778,52 @@ canvas {
 }
 
 @media (max-width: 575.98px) {
+  .cv-table .cv-badge {
+    white-space: nowrap;
+  }
+  .cv-recent-table thead {
+    display: none;
+  }
+  .cv-recent-table,
+  .cv-recent-table tbody,
+  .cv-recent-table tr {
+    display: block;
+    width: 100%;
+  }
+  .cv-recent-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    padding: 0.7rem 0.75rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid var(--border-glass);
+    border-radius: 14px;
+    background: rgba(148, 163, 184, 0.05);
+  }
+  .cv-recent-table td {
+    border: 0 !important;
+    padding: 0 !important;
+    white-space: normal;
+  }
+  .cv-recent-table td:first-child {
+    flex: 1 0 100%;
+    max-width: 100%;
+    word-break: break-word;
+  }
+  .cv-recent-table td:nth-child(2),
+  .cv-recent-table td:nth-child(4),
+  .cv-recent-table td:nth-child(5) {
+    display: none !important;
+  }
+  .cv-recent-table td:nth-child(3) {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .cv-recent-table td:last-child {
+    margin-left: auto;
+  }
   .cv-hero-cta-group {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -664,23 +831,104 @@ canvas {
   }
   .cv-hero-cta-group .btn {
     width: 100%;
-    font-size: 0.79rem;
-    white-space: nowrap;
-    padding: 0.58rem 0.4rem !important;
+    font-size: 0.82rem;
+    white-space: normal;
+    line-height: 1.22;
+    text-align: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.65rem 0.6rem !important;
+  }
+  .cv-hero-cta-group .btn i {
+    margin-right: 0 !important;
+  }
+  .cv-quick-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem !important;
+    width: 100%;
+  }
+  .cv-quick-actions .btn {
+    width: 100%;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    padding: 0.55rem 0.45rem !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.32rem;
+    white-space: normal;
+    text-align: center;
+  }
+  .cv-quick-actions .btn i {
+    margin-right: 0 !important;
+  }
+  .glass-card.p-4,
+  .glass-card.p-4.p-lg-5,
+  .glass-card.p-3.p-sm-4 {
+    padding: 1rem !important;
+  }
+  .modal-body .form-select {
+    width: 100% !important;
+    min-width: 0;
   }
   .cv-dropzone {
-    padding: 1.5rem 1rem;
+    padding: 1.35rem 0.9rem;
   }
   .fs-2 {
-    font-size: 1.45rem !important;
+    font-size: 1.4rem !important;
   }
   .fs-4 {
-    font-size: 1.15rem !important;
+    font-size: 1.12rem !important;
   }
   .cv-badge {
-    font-size: 0.7rem;
-    padding: 3px 9px;
+    font-size: 0.68rem;
+    padding: 3px 8px;
     max-width: 100%;
+    white-space: normal;
+    line-height: 1.3;
+  }
+}
+
+@media (max-width: 399.98px) {
+  .cv-input::placeholder {
+    font-size: 0.74rem;
+  }
+  .cv-hero-cta-group > :nth-child(1),
+  .cv-hero-cta-group > :nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  header.container {
+    gap: 0.4rem !important;
+  }
+  header.container .fs-4 {
+    font-size: 1.05rem !important;
+  }
+  header.container .brand-mark {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  header.container .btn-sm {
+    font-size: 0.76rem;
+    padding: 0.32rem 0.52rem !important;
+  }
+}
+
+@media (max-width: 374.98px) {
+  .cv-topbar {
+    padding: 0.45rem 0.55rem !important;
+  }
+  .cv-topbar .btn-sm,
+  .cv-topbar a.btn-sm {
+    padding: 0.28rem 0.42rem !important;
+    min-height: 32px;
+    font-size: 0.8rem;
+  }
+  .cv-topbar .cv-badge {
+    font-size: 0.64rem;
+    padding: 2px 6px;
   }
 }
 
@@ -863,22 +1111,16 @@ body.light-theme .cv-ai-msg-content code {
   color: var(--text-main);
 }
 
-@media (max-width: 575.98px) {
+@media (max-width: 767.98px) {
+  /* Hide bottom-right floating circle on phones so it never covers cards/tables/buttons;
+     AI assistant remains 1-tap accessible via topbar AI icon & dashboard quick actions */
   .cv-ai-fab {
-    right: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
-    width: 46px;
-    height: 46px;
-    padding: 0;
-    justify-content: center;
-  }
-  .cv-ai-fab span {
-    display: none;
+    display: none !important;
   }
   .cv-ai-drawer {
     right: 10px;
-    bottom: calc(66px + env(safe-area-inset-bottom));
+    bottom: max(10px, env(safe-area-inset-bottom));
     width: calc(100vw - 20px);
-    height: min(76dvh, calc(100dvh - 86px));
+    height: min(78dvh, calc(100dvh - 76px));
   }
 }

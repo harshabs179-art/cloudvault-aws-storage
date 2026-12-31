@@ -65,28 +65,31 @@
   <div class="cv-sidebar-backdrop d-lg-none" id="cvAdminSidebarBackdrop" onclick="toggleAdminMobileSidebar(false)"></div>
 
   <div class="cv-main-content">
-    <header class="cv-topbar d-flex align-items-center justify-content-between gap-2 gap-md-3 flex-wrap">
-      <div class="d-flex align-items-center gap-2">
-        <button class="btn btn-cv-glass btn-sm d-lg-none" onclick="toggleAdminMobileSidebar()" aria-label="Open Admin Menu">
+    <header class="cv-topbar d-flex align-items-center justify-content-between gap-2 gap-xl-3 flex-nowrap">
+      <div class="d-flex align-items-center gap-2 min-w-0">
+        <button class="btn btn-cv-glass btn-sm d-lg-none flex-shrink-0" onclick="toggleAdminMobileSidebar()" aria-label="Open Admin Menu">
           <i class="bi bi-list fs-5"></i>
         </button>
-        <span class="cv-badge cv-badge-amber"><i class="bi bi-shield-check"></i> Administrator Mode</span>
-        <span class="text-muted-cv small d-none d-md-inline">Signed in as <strong>{{ current_user.email }}</strong></span>
+        <span class="cv-badge cv-badge-amber text-nowrap"><i class="bi bi-shield-check"></i> <span class="d-xl-none">Admin</span><span class="d-none d-xl-inline">Administrator Mode</span></span>
+        <span class="text-muted-cv small d-none d-xl-inline">Signed in as <strong>{{ current_user.email }}</strong></span>
       </div>
-      <div class="d-flex align-items-center gap-2 flex-wrap">
-        <a href="/api/admin/reports/storage.csv" class="btn btn-cv-glass btn-sm text-nowrap" title="Download CSV Report of all users & storage usage">
-          <i class="bi bi-file-earmark-spreadsheet text-success me-1"></i>Storage CSV
+      <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
+        <button type="button" class="btn btn-cv-glass btn-sm d-md-none" onclick="toggleFloatingAiDrawer()" title="CloudVault AI">
+          <i class="bi bi-stars text-info"></i>
+        </button>
+        <a href="/api/admin/reports/storage.csv" class="btn btn-cv-glass btn-sm text-nowrap" title="Download Storage CSV Report">
+          <i class="bi bi-file-earmark-spreadsheet text-success me-xl-1"></i><span class="d-none d-xl-inline">Storage CSV</span>
         </a>
-        <button type="button" class="btn btn-cv-glass btn-sm" onclick="openAnnouncementModal()">
-          <i class="bi bi-megaphone-fill text-info me-1"></i>Announcement
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="openAnnouncementModal()" title="Send Announcement">
+          <i class="bi bi-megaphone-fill text-info me-xl-1"></i><span class="d-none d-xl-inline">Announcement</span>
         </button>
-        <button type="button" class="btn btn-cv-primary btn-sm" onclick="openCreateUserModal()">
-          <i class="bi bi-person-plus-fill me-1"></i>Add User
+        <button type="button" class="btn btn-cv-primary btn-sm" onclick="openCreateUserModal()" title="Add User">
+          <i class="bi bi-person-plus-fill me-xl-1"></i><span class="d-none d-xl-inline">Add User</span>
         </button>
-        <button type="button" class="btn btn-cv-glass btn-sm" onclick="loadAdminOverview()">
-          <i class="bi bi-arrow-clockwise me-1"></i>Refresh
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="loadAdminOverview()" title="Refresh">
+          <i class="bi bi-arrow-clockwise me-xl-1"></i><span class="d-none d-xl-inline">Refresh</span>
         </button>
-        <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()">
+        <button type="button" class="btn btn-cv-glass btn-sm" onclick="toggleCloudVaultTheme()" title="Switch Theme">
           <i data-theme-icon class="bi {{ 'bi-moon-stars-fill' if theme == 'light' else 'bi-sun-fill' }}"></i>
         </button>
       </div>
@@ -96,19 +99,19 @@
       <!-- Application Storage Quota Banner (256 GB Configurable) -->
       <div class="glass-card p-3 p-md-4 mb-4">
         <div class="row g-3 align-items-center">
-          <div class="col-6 col-lg-2">
+          <div class="col-6 col-md-4 col-xl-2">
             <div class="small text-muted-cv">Total Storage</div>
             <div class="fs-4 fw-bold gradient-text" id="admTotalQuota">{{ app_quota_fmt }}</div>
           </div>
-          <div class="col-6 col-lg-2">
+          <div class="col-6 col-md-4 col-xl-2">
             <div class="small text-muted-cv">Used Storage</div>
             <div class="fs-4 fw-bold" id="admUsedStorage">—</div>
           </div>
-          <div class="col-6 col-lg-2">
+          <div class="col-6 col-md-4 col-xl-2">
             <div class="small text-muted-cv">Available Storage</div>
             <div class="fs-4 fw-bold text-info" id="admAvailStorage">—</div>
           </div>
-          <div class="col-6 col-lg-3">
+          <div class="col-6 col-md-6 col-xl-3">
             <div class="small text-muted-cv">Storage Usage Percentage</div>
             <div class="d-flex align-items-center gap-2">
               <strong class="fs-5" id="admAppQuotaPct">0%</strong>
@@ -117,9 +120,9 @@
               </div>
             </div>
           </div>
-          <div class="col-lg-3">
+          <div class="col-12 col-md-6 col-xl-3">
             <form id="admAppQuotaForm" class="d-flex gap-2">
-              <input type="number" id="admAppQuotaInput" class="form-control form-control-sm cv-input" min="1" max="10240" value="256" placeholder="GB" />
+              <input type="number" id="admAppQuotaInput" class="form-control form-control-sm cv-input" style="min-width: 78px;" min="1" max="10240" value="256" placeholder="GB" />
               <button type="submit" class="btn btn-cv-primary btn-sm text-nowrap">Set Total GB</button>
             </form>
           </div>
@@ -1229,11 +1232,11 @@
     if (plansBody) {
       plansBody.innerHTML = (adminData.storage_plans || []).map((p) => `
         <tr>
-          <td class="mono fw-bold">${esc(p.code)}</td>
-          <td><input type="text" class="form-control form-control-sm cv-input" id="plName_${esc(p.code)}" value="${esc(p.name)}" /></td>
-          <td><input type="number" class="form-control form-control-sm cv-input" id="plGb_${esc(p.code)}" value="${esc(p.storage_gb)}" min="1" style="width:95px;" /></td>
-          <td><input type="number" class="form-control form-control-sm cv-input" id="plPrice_${esc(p.code)}" value="${esc(p.price_inr)}" min="0" step="1" style="width:95px;" /></td>
-          <td><input type="number" class="form-control form-control-sm cv-input" id="plDur_${esc(p.code)}" value="${esc(p.duration_days)}" min="0" style="width:85px;" /></td>
+          <td class="mono fw-bold" data-label="Plan Code">${esc(p.code)}</td>
+          <td data-label="Plan Name"><input type="text" class="form-control form-control-sm cv-input" id="plName_${esc(p.code)}" value="${esc(p.name)}" /></td>
+          <td data-label="Storage (GB)"><input type="number" class="form-control form-control-sm cv-input" id="plGb_${esc(p.code)}" value="${esc(p.storage_gb)}" min="1" style="width:95px;" /></td>
+          <td data-label="Price (INR)"><input type="number" class="form-control form-control-sm cv-input" id="plPrice_${esc(p.code)}" value="${esc(p.price_inr)}" min="0" step="1" style="width:95px;" /></td>
+          <td data-label="Duration (Days)"><input type="number" class="form-control form-control-sm cv-input" id="plDur_${esc(p.code)}" value="${esc(p.duration_days)}" min="0" style="width:85px;" /></td>
           <td class="text-end"><button type="button" class="btn btn-cv-glass btn-sm" onclick="saveAdminPlan('${esc(p.code)}')">Save</button></td>
         </tr>`).join('');
     }
