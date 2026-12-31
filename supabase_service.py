@@ -560,6 +560,42 @@ def fetch_user_from_supabase_rest(sqlite_path: str, *, user_id: str = "", email:
         return False
 
 
+def fetch_system_settings_from_supabase_rest(sqlite_path: str, keys: List[str]) -> Dict[str, str]:
+    """Fetch specific system_settings keys from Supabase PostgREST and cache in local SQLite."""
+    out: Dict[str, str] = {}
+    if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY or not keys:
+        return out
+    url = Config.SUPABASE_URL.rstrip("/")
+    key = Config.SUPABASE_SERVICE_ROLE_KEY
+    quoted_keys = ",".join(urllib.parse.quote(k, safe="") for k in keys)
+    req = urllib.request.Request(
+        f"{url}/rest/v1/system_settings?select=key,value,updated_at&key=in.({quoted_keys})",
+        method="GET",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            rows = json.loads(resp.read().decode("utf-8", errors="ignore") or "[]")
+        if not isinstance(rows, list) or not rows:
+            return out
+        with _REST_SYNC_LOCK:
+            with closing(sqlite3.connect(sqlite_path, timeout=15.0)) as sq_conn:
+                for r in rows:
+                    k = str(r.get("key") or "")
+                    v = str(r.get("value") or "")
+                    u = float(r.get("updated_at") or 0)
+                    if k:
+                        out[k] = v
+                        sq_conn.execute(
+                            "INSERT OR REPLACE INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                            (k, v, u),
+                        )
+                sq_conn.commit()
+    except Exception:
+        pass
+    return out
+
+
 def get_supabase_status(live_check: bool = True) -> Dict[str, Any]:
     url = Config.SUPABASE_URL
     key = Config.SUPABASE_SERVICE_ROLE_KEY

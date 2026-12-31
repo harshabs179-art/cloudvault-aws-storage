@@ -984,6 +984,18 @@ def get_google_oauth_config() -> Dict[str, str]:
             db_id = str(r_id["value"] or "").strip()
         if r_sec:
             db_secret = str(r_sec["value"] or "").strip()
+    if (not db_id or not db_secret) and Config.get_db_mode() == "supabase_rest" and not is_postgres_mode():
+        try:
+            from supabase_service import fetch_system_settings_from_supabase_rest
+
+            remote = fetch_system_settings_from_supabase_rest(
+                Config.LOCAL_DB_PATH,
+                ["google_oauth_client_id", "google_oauth_client_secret"],
+            )
+            db_id = db_id or remote.get("google_oauth_client_id", "").strip()
+            db_secret = db_secret or remote.get("google_oauth_client_secret", "").strip()
+        except Exception:
+            pass
     return {
         "client_id": (Config.GOOGLE_CLIENT_ID or db_id).strip(),
         "client_secret": (Config.GOOGLE_CLIENT_SECRET or db_secret).strip(),
