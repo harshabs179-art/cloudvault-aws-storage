@@ -12,11 +12,14 @@ import re
 import secrets
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import (
     Flask,
@@ -65,6 +68,7 @@ from database import (
     get_file_record,
     get_folder,
     get_global_used_storage_bytes,
+    get_google_oauth_config,
     get_payment_dashboard_metrics,
     get_payment_transaction_by_id,
     get_payment_transaction_by_idempotency,
@@ -117,6 +121,7 @@ from database import (
     save_ai_message,
     save_contact_message,
     set_app_storage_quota_bytes,
+    set_google_oauth_config,
     set_s3_sse_mode,
     set_storage_pricing,
     sha256_hex,
@@ -418,6 +423,57 @@ def create_app() -> Flask:
             _start_user_session(user, portal_mode="user", remember=remember)
             log_activity(user["user_id"], "LOGIN", user["email"], f"Signed in (new_device={suspicious})", ip)
         return is_main_admin
+
+    def _is_supabase_google_enabled(timeout: int = 3) -> bool:
+        if not (Config.SUPABASE_URL and Config.SUPABASE_ANON_KEY):
+            return False
+        try:
+            req = urllib.request.Request(
+                f"{Config.SUPABASE_URL.rstrip('/')}/auth/v1/settings",
+                headers={
+                    "apikey": Config.SUPABASE_ANON_KEY,
+                    "Authorization": f"Bearer {Config.SUPABASE_ANON_KEY}",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            return bool(payload.get("external", {}).get("google"))
+        except Exception:
+            return False
+
+    def _complete_google_sign_in(email: str, full_name: str, *, provider: str = "google_oauth") -> Tuple[Dict[str, Any], str]:
+        clean_email = (email or "").strip().lower()
+        if not _is_valid_email(clean_email):
+            raise ValueError("Google account did not return a valid email address.")
+        clean_name = (full_name or "").strip() or clean_email.split("@", 1)[0].replace(".", " ").title()
+        if len(clean_name) < 2:
+            clean_name = "CloudVault User"
+
+        user = get_user_by_email(clean_email)
+        if user:
+            if not user.get("is_active", True):
+                raise PermissionError("This account has been suspended by an administrator.")
+            if not user.get("email_verified"):
+                user["email_verified"] = True
+                user = update_user(user)
+        else:
+            user = create_user(
+                full_name=clean_name[:80],
+                email=clean_email,
+                password=secrets.token_urlsafe(24),
+                phone_number="",
+                role="Cloud User",
+                is_admin=False,
+                email_verified=True,
+                phone_verified=False,
+            )
+            create_folder(user["user_id"], "My Documents", "/My Documents", "/")
+            log_activity(user["user_id"], "REGISTER_GOOGLE", clean_email, f"Created account via {provider}", _client_ip())
+
+        is_admin_dest = _complete_user_login(user, remember=True)
+        log_activity(user["user_id"], "GOOGLE_OAUTH_LOGIN", clean_email, f"Signed in via {provider}", _client_ip())
+        dest = url_for("admin_dashboard_page") if is_admin_dest else url_for("dashboard_page")
+        return user, dest
 
     def _update_self_user_safely(**updates: Any) -> Dict[str, Any]:
         """Persist self-service user changes onto the true DB row without ever overwriting DB admin role."""
@@ -1437,6 +1493,150 @@ def create_app() -> Flask:
         _start_user_session(user, portal_mode="user", remember=False)
         g.user = user
         return jsonify({"user": _serialize_user(user)}), 201
+
+    @app.route("/auth/google/login", methods=["GET"])
+    def google_oauth_login() -> Any:
+        if g.user:
+            return redirect(url_for("admin_dashboard_page") if g.user.get("is_admin") else url_for("dashboard_page"))
+
+        creds = get_google_oauth_config()
+        callback_url = url_for("google_oauth_callback", _external=True)
+
+        if creds.get("client_id") and creds.get("client_secret"):
+            state = secrets.token_urlsafe(24)
+            session["google_oauth_state"] = state
+            params = urllib.parse.urlencode({
+                "client_id": creds["client_id"],
+                "redirect_uri": callback_url,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "state": state,
+                "prompt": "select_account",
+                "access_type": "online",
+            })
+            return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+        if _is_supabase_google_enabled():
+            params = urllib.parse.urlencode({
+                "provider": "google",
+                "redirect_to": callback_url,
+            })
+            return redirect(f"{Config.SUPABASE_URL.rstrip('/')}/auth/v1/authorize?{params}")
+
+        flash(
+            "Google Sign-In requires Google OAuth credentials (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET) or enabling the Google provider in Supabase Auth.",
+            "warning",
+        )
+        return redirect(url_for("login_page"))
+
+    @app.route("/auth/google/callback", methods=["GET"])
+    def google_oauth_callback() -> Any:
+        err = (request.args.get("error_description") or request.args.get("error") or "").strip()
+        if err:
+            flash(f"Google sign-in was cancelled or denied: {err}", "warning")
+            return redirect(url_for("login_page"))
+
+        code = (request.args.get("code") or "").strip()
+        state = (request.args.get("state") or "").strip()
+        expected_state = session.pop("google_oauth_state", None)
+
+        if code and expected_state:
+            if not state or not secrets.compare_digest(state, expected_state):
+                flash("Invalid Google OAuth state token. Please try signing in again.", "error")
+                return redirect(url_for("login_page")), 400
+
+            creds = get_google_oauth_config()
+            if not (creds.get("client_id") and creds.get("client_secret")):
+                flash("Google OAuth credentials are not configured.", "error")
+                return redirect(url_for("login_page")), 503
+
+            callback_url = url_for("google_oauth_callback", _external=True)
+            token_body = urllib.parse.urlencode({
+                "code": code,
+                "client_id": creds["client_id"],
+                "client_secret": creds["client_secret"],
+                "redirect_uri": callback_url,
+                "grant_type": "authorization_code",
+            }).encode("utf-8")
+            try:
+                tok_req = urllib.request.Request(
+                    "https://oauth2.googleapis.com/token",
+                    data=token_body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(tok_req, timeout=12) as tok_resp:
+                    tok_data = json.loads(tok_resp.read().decode("utf-8"))
+                access_token = (tok_data.get("access_token") or "").strip()
+                if not access_token:
+                    raise ValueError("Missing Google access token")
+
+                info_req = urllib.request.Request(
+                    "https://openidconnect.googleapis.com/v1/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+                with urllib.request.urlopen(info_req, timeout=10) as info_resp:
+                    profile = json.loads(info_resp.read().decode("utf-8"))
+                if not profile.get("email_verified"):
+                    flash("Google account email must be verified before signing in.", "error")
+                    return redirect(url_for("login_page")), 403
+
+                user, dest = _complete_google_sign_in(
+                    profile.get("email", ""),
+                    profile.get("name", ""),
+                    provider="google_oauth",
+                )
+                flash(f"Signed in with Google as {user['full_name']}.", "success")
+                return redirect(dest)
+            except PermissionError as exc:
+                flash(str(exc), "error")
+                return redirect(url_for("login_page")), 403
+            except Exception as exc:
+                flash(f"Google sign-in failed: {exc}", "error")
+                return redirect(url_for("login_page")), 400
+
+        # Fallback for Supabase Auth implicit fragment (#access_token=...) redirect
+        return render_template("oauth_callback.html")
+
+    @app.route("/api/auth/supabase-oauth", methods=["POST"])
+    def api_supabase_oauth_verify() -> Any:
+        data = request.get_json(silent=True) or {}
+        access_token = (data.get("access_token") or "").strip()
+        if not access_token:
+            return jsonify({"error": "Missing OAuth access token"}), 400
+        if not (Config.SUPABASE_URL and Config.SUPABASE_ANON_KEY):
+            return jsonify({"error": "Supabase Auth is not configured"}), 503
+
+        try:
+            req = urllib.request.Request(
+                f"{Config.SUPABASE_URL.rstrip('/')}/auth/v1/user",
+                headers={
+                    "apikey": Config.SUPABASE_ANON_KEY,
+                    "Authorization": f"Bearer {access_token}",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                sb_user = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return jsonify({"error": f"Invalid or expired Google session ({exc.code})"}), 401
+        except Exception as exc:
+            return jsonify({"error": f"Could not verify Google session with Supabase: {exc}"}), 502
+
+        email = (sb_user.get("email") or "").strip().lower()
+        meta = sb_user.get("user_metadata") or {}
+        confirmed = bool(sb_user.get("email_confirmed_at") or meta.get("email_verified"))
+        if not email or not confirmed:
+            return jsonify({"error": "Verified Google email address is required."}), 403
+
+        full_name = meta.get("full_name") or meta.get("name") or ""
+        try:
+            user, dest = _complete_google_sign_in(email, full_name, provider="supabase_google")
+        except PermissionError as exc:
+            return jsonify({"error": str(exc)}), 403
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        return jsonify({"user": _serialize_user(user), "redirect_to": dest})
 
     @app.route("/api/auth/check-email", methods=["POST"])
     def api_check_email() -> Any:
@@ -4273,6 +4473,45 @@ def create_app() -> Flask:
     def api_admin_supabase_status() -> Any:
         live = request.args.get("live", "1") != "0"
         return jsonify({"supabase": get_supabase_status(live_check=live)})
+
+    @app.route("/api/admin/auth/google", methods=["GET", "POST"])
+    @admin_api_required
+    def api_admin_google_oauth() -> Any:
+        if request.method == "GET":
+            creds = get_google_oauth_config()
+            sb_google = _is_supabase_google_enabled()
+            return jsonify({
+                "google_oauth": {
+                    "direct_configured": bool(creds.get("client_id") and creds.get("client_secret")),
+                    "supabase_google_enabled": sb_google,
+                    "client_id": creds.get("client_id", ""),
+                    "has_client_secret": bool(creds.get("client_secret")),
+                    "redirect_uri": url_for("google_oauth_callback", _external=True),
+                }
+            })
+
+        data = request.get_json(silent=True) or {}
+        client_id = (data.get("client_id") or "").strip()
+        client_secret = (data.get("client_secret") or "").strip()
+        if not client_id:
+            return jsonify({"error": "Google Client ID is required"}), 400
+        saved = set_google_oauth_config(client_id, client_secret if client_secret else None)
+        Config.GOOGLE_CLIENT_ID = saved["client_id"]
+        if client_secret:
+            Config.GOOGLE_CLIENT_SECRET = client_secret
+            persist_env_updates({"GOOGLE_CLIENT_ID": saved["client_id"], "GOOGLE_CLIENT_SECRET": client_secret})
+        else:
+            persist_env_updates({"GOOGLE_CLIENT_ID": saved["client_id"]})
+        log_activity(g.user["user_id"], "ADMIN_GOOGLE_OAUTH_UPDATED", saved["client_id"][:24], "Updated Google OAuth 2.0 configuration", _client_ip())
+        return jsonify({
+            "ok": True,
+            "google_oauth": {
+                "direct_configured": bool(saved["client_id"] and saved["has_client_secret"]),
+                "client_id": saved["client_id"],
+                "has_client_secret": saved["has_client_secret"],
+                "redirect_uri": url_for("google_oauth_callback", _external=True),
+            },
+        })
 
     @app.route("/api/admin/supabase/schema.sql", methods=["GET"])
     @admin_api_required

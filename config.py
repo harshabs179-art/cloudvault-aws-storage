@@ -158,6 +158,10 @@ class Config:
     AI_MAX_ATTACHMENT_MB = int(os.environ.get("AI_MAX_ATTACHMENT_MB", "25"))
     AI_MAX_ATTACHMENT_BYTES = AI_MAX_ATTACHMENT_MB * 1024 * 1024
 
+    # Google Sign-In OAuth 2.0 (Optional direct credentials; also supports Supabase Auth Google provider)
+    GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+
     ALLOWED_EXTENSIONS = {
         # Documents
         "pdf", "doc", "docx", "odt", "rtf",

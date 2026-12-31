@@ -349,6 +349,30 @@
             </div>
           </div>
         </div>
+
+        <!-- Google Sign-In OAuth 2.0 Config -->
+        <div class="pt-3 mt-4 border-top" style="border-color: var(--border-glass) !important;">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <h6 class="fw-bold mb-0"><i class="bi bi-google text-info me-1"></i>Google Sign-In (OAuth 2.0)</h6>
+              <div class="small text-muted-cv">Authorized Redirect URI: <code id="admGoogleRedirectUri" class="mono">/auth/google/callback</code></div>
+            </div>
+            <span class="cv-badge cv-badge-amber" id="admGoogleBadge">Checking...</span>
+          </div>
+          <form id="admGoogleForm" class="row g-2 align-items-end">
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold mb-1">Google Client ID</label>
+              <input type="text" id="admGoogleClientId" class="form-control form-control-sm cv-input mono" placeholder="123456-abc.apps.googleusercontent.com" required />
+            </div>
+            <div class="col-md-5">
+              <label class="form-label small fw-semibold mb-1">Google Client Secret</label>
+              <input type="password" id="admGoogleClientSecret" class="form-control form-control-sm cv-input mono" placeholder="GOCSPX-... (stored securely server-side)" />
+            </div>
+            <div class="col-md-2">
+              <button type="submit" class="btn btn-cv-primary btn-sm w-100 text-nowrap">Save Google OAuth</button>
+            </div>
+          </form>
+        </div>
       </section>
 
       <!-- USERS SECTION -->
@@ -698,6 +722,7 @@
       renderAdminLoginHistory();
       renderAdminLogs();
       loadSupabaseStatus();
+      loadGoogleOAuthConfig();
       loadRazorpayConfig();
       loadNotifyGatewayConfig();
     } catch (err) {
@@ -1501,6 +1526,53 @@
       if (!res.ok) throw new Error(data.error || 'Failed to save SMS gateway');
       showToast(`SMS gateway updated to ${data.notify_mode}`, 'success');
       loadNotifyGatewayConfig();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  async function loadGoogleOAuthConfig() {
+    try {
+      const res = await fetch('/api/admin/auth/google', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) return;
+      const g = data.google_oauth || {};
+      const badge = document.getElementById('admGoogleBadge');
+      const uriEl = document.getElementById('admGoogleRedirectUri');
+      const idEl = document.getElementById('admGoogleClientId');
+      if (uriEl && g.redirect_uri) uriEl.textContent = g.redirect_uri;
+      if (idEl && g.client_id) idEl.value = g.client_id;
+      if (badge) {
+        if (g.direct_configured) {
+          badge.className = 'cv-badge cv-badge-green';
+          badge.textContent = 'Google OAuth Ready';
+        } else if (g.supabase_google_enabled) {
+          badge.className = 'cv-badge cv-badge-cyan';
+          badge.textContent = 'Supabase Google Ready';
+        } else {
+          badge.className = 'cv-badge cv-badge-amber';
+          badge.textContent = 'Credentials Needed';
+        }
+      }
+    } catch (e) {}
+  }
+
+  document.getElementById('admGoogleForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: document.getElementById('admGoogleClientId').value.trim(),
+          client_secret: document.getElementById('admGoogleClientSecret').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save Google OAuth settings');
+      document.getElementById('admGoogleClientSecret').value = '';
+      showToast('Google Sign-In OAuth settings saved!', 'success');
+      loadGoogleOAuthConfig();
     } catch (err) {
       showToast(err.message, 'error');
     }

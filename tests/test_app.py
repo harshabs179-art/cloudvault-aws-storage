@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import tempfile
@@ -1463,6 +1464,115 @@ class CloudVaultFullPlatformTests(unittest.TestCase):
             Config.TWILIO_VERIFY_SERVICE_SID = prev_vsid
             Config.SMTP_USER = prev_smtp_user
             Config.SMTP_PASSWORD = prev_smtp_pw
+
+    def test_16_google_oauth_signin_and_role_enforcement(self) -> None:
+        from urllib.parse import parse_qs, urlparse
+        from unittest.mock import patch
+        from config import Config
+
+        class _FakeResp:
+            def __init__(self, payload: dict) -> None:
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+        # 1. Both /login and /register display Continue with Google button
+        self.assertIn("/auth/google/login", self.client.get("/login").get_data(as_text=True))
+        self.assertIn("/auth/google/login", self.client.get("/register").get_data(as_text=True))
+
+        prev_cid = Config.GOOGLE_CLIENT_ID
+        prev_csec = Config.GOOGLE_CLIENT_SECRET
+        prev_sb_url = Config.SUPABASE_URL
+        prev_sb_anon = Config.SUPABASE_ANON_KEY
+        try:
+            # 2. Unconfigured Google OAuth must never auto-login; redirects cleanly to /login
+            Config.GOOGLE_CLIENT_ID = ""
+            Config.GOOGLE_CLIENT_SECRET = ""
+            Config.SUPABASE_URL = ""
+            Config.SUPABASE_ANON_KEY = ""
+            unconf = self.client.get("/auth/google/login", follow_redirects=False)
+            self.assertEqual(unconf.status_code, 302)
+            self.assertIn("/login", unconf.headers.get("Location", ""))
+            self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
+
+            # 3. Direct Google OAuth configured via Admin API (blocked for normal users, allowed for Main Admin)
+            self._login_main_admin()
+            save_cfg = self.client.post(
+                "/api/admin/auth/google",
+                json={"client_id": "test-client-id.apps.googleusercontent.com", "client_secret": "GOCSPX-testsecret"},
+            )
+            self.assertEqual(save_cfg.status_code, 200)
+            self.assertTrue(save_cfg.get_json()["google_oauth"]["direct_configured"])
+            self.assertNotIn("GOCSPX-testsecret", save_cfg.get_data(as_text=True))
+            self.client.post("/api/auth/logout")
+
+            # 4. Normal Google user authorization + state verification + user creation
+            redir = self.client.get("/auth/google/login", follow_redirects=False)
+            self.assertEqual(redir.status_code, 302)
+            loc = redir.headers.get("Location", "")
+            self.assertIn("accounts.google.com/o/oauth2/v2/auth", loc)
+            state_val = parse_qs(urlparse(loc).query)["state"][0]
+
+            # State mismatch must fail with 400 and never authenticate
+            bad_state = self.client.get(f"/auth/google/callback?code=fake&state=wrong_{state_val}", follow_redirects=False)
+            self.assertEqual(bad_state.status_code, 400)
+
+            # Re-initiate login to get fresh state & mock Google token + userinfo verification
+            redir2 = self.client.get("/auth/google/login", follow_redirects=False)
+            state2 = parse_qs(urlparse(redir2.headers["Location"]).query)["state"][0]
+
+            def _mock_google_urlopen(req, timeout=10):
+                url = getattr(req, "full_url", str(req))
+                if "oauth2.googleapis.com/token" in url:
+                    return _FakeResp({"access_token": "ya29.mock_access_token"})
+                if "openidconnect.googleapis.com/v1/userinfo" in url:
+                    return _FakeResp({"email": "googleuser@gmail.com", "name": "Google Cloud User", "email_verified": True})
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            with patch("urllib.request.urlopen", side_effect=_mock_google_urlopen):
+                cb = self.client.get(f"/auth/google/callback?code=auth_code_123&state={state2}", follow_redirects=False)
+            self.assertEqual(cb.status_code, 302)
+            self.assertIn("/dashboard", cb.headers.get("Location", ""))
+            me = self.client.get("/api/auth/me").get_json()["user"]
+            self.assertEqual(me["email"], "googleuser@gmail.com")
+            self.assertFalse(me["is_admin"])
+            self.assertTrue(me["email_verified"])
+            # Normal Google user cannot access Admin Console or Admin Google OAuth config API
+            self.assertEqual(self.client.get("/admin", follow_redirects=False).status_code, 403)
+            self.assertEqual(self.client.get("/api/admin/auth/google").status_code, 403)
+            self.client.post("/api/auth/logout")
+
+            # 5. Supabase Auth Google token verification endpoint (/api/auth/supabase-oauth) routes Main Admin to /admin
+            Config.SUPABASE_URL = "https://mockproj.supabase.co"
+            Config.SUPABASE_ANON_KEY = "mock-anon-key"
+
+            def _mock_supabase_user(req, timeout=10):
+                url = getattr(req, "full_url", str(req))
+                if "/auth/v1/user" in url:
+                    return _FakeResp({
+                        "email": self.MAIN_ADMIN_EMAIL,
+                        "email_confirmed_at": "2026-12-31T00:00:00Z",
+                        "user_metadata": {"full_name": "Harsha Main Admin", "email_verified": True},
+                    })
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            with patch("urllib.request.urlopen", side_effect=_mock_supabase_user):
+                sb_login = self.client.post("/api/auth/supabase-oauth", json={"access_token": "sb_jwt_mock"})
+            self.assertEqual(sb_login.status_code, 200)
+            self.assertEqual(sb_login.get_json()["redirect_to"], "/admin")
+            self.assertEqual(self.client.get("/admin").status_code, 200)
+        finally:
+            Config.GOOGLE_CLIENT_ID = prev_cid
+            Config.GOOGLE_CLIENT_SECRET = prev_csec
+            Config.SUPABASE_URL = prev_sb_url
+            Config.SUPABASE_ANON_KEY = prev_sb_anon
 
 
 if __name__ == "__main__":

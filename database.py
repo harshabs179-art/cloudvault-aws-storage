@@ -972,6 +972,44 @@ def set_s3_sse_mode(mode: str) -> str:
     return clean
 
 
+def get_google_oauth_config() -> Dict[str, str]:
+    """Return Google OAuth Client ID and Secret (env vars take precedence over DB settings)."""
+    _ensure_schema()
+    db_id = ""
+    db_secret = ""
+    with closing(get_conn()) as conn:
+        r_id = conn.execute("SELECT value FROM system_settings WHERE key = 'google_oauth_client_id'").fetchone()
+        r_sec = conn.execute("SELECT value FROM system_settings WHERE key = 'google_oauth_client_secret'").fetchone()
+        if r_id:
+            db_id = str(r_id["value"] or "").strip()
+        if r_sec:
+            db_secret = str(r_sec["value"] or "").strip()
+    return {
+        "client_id": (Config.GOOGLE_CLIENT_ID or db_id).strip(),
+        "client_secret": (Config.GOOGLE_CLIENT_SECRET or db_secret).strip(),
+    }
+
+
+def set_google_oauth_config(client_id: str, client_secret: Optional[str] = None) -> Dict[str, Any]:
+    """Persist Google OAuth Client ID (and optional secret) in system_settings."""
+    _ensure_schema()
+    now = time.time()
+    clean_id = (client_id or "").strip()
+    with closing(get_conn()) as conn:
+        conn.execute(
+            "INSERT INTO system_settings (key, value, updated_at) VALUES ('google_oauth_client_id', ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (clean_id, now),
+        )
+        if client_secret is not None and client_secret.strip():
+            conn.execute(
+                "INSERT INTO system_settings (key, value, updated_at) VALUES ('google_oauth_client_secret', ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (client_secret.strip(), now),
+            )
+        conn.commit()
+    cur = get_google_oauth_config()
+    return {"client_id": cur["client_id"], "has_client_secret": bool(cur["client_secret"])}
+
+
 def create_storage_order(
     user_id: str,
     added_gb: int,

@@ -85,7 +85,7 @@ def persist_env_updates(updates: Dict[str, str]) -> Optional[Path]:
     for k, v in updates.items():
         os.environ[k] = v
 
-    if Config.IS_VERCEL:
+    if Config.IS_VERCEL or "cloudvault_test" in str(Config.LOCAL_DB_PATH).lower():
         return None
 
     env_path = BASE_DIR / ".env"
